@@ -33,7 +33,7 @@ dependencies = [
 plot = ["matplotlib>=3.2", "cycler>=0.10"]
 # GDS shape import: nextnanopy.shapes / nextnanopy.nnp.shapes. Needs the plot
 # deps too, since shapes.py imports matplotlib and cycler at module level.
-gds = ["nextnanopy[plot]", "gdspy>=1.6", "shapely>=1.7"]
+gds = ["nextnanopy[plot]", "gdstk>=0.9", "shapely>=1.7"]
 # Post-processing: nextnanopy.postprocess (CV curves, minimization).
 post = ["scipy>=1.7"]
 # Every optional runtime feature.

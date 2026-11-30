@@ -58,6 +58,35 @@ class TestShapes(unittest.TestCase):
         np_equal(gpols.labels, [0, 1])
         self.assertEqual(gpols.nb_polygons, 2)
 
+    def test_by_spec_filter(self):
+        # example1's top-level cell holds two polygons on (1, 0) and two on (4, 0).
+        fullpath = folder / "example1.gds"
+
+        layer1 = GdsPolygonsRaw(fullpath, unit="nm", by_spec_filter=[(1, 0)])
+        self.assertEqual(layer1.nb_polygons, 2)
+        np_equal(layer1.labels, [0, 1])
+        np_equal(
+            layer1.xy[0][0],
+            np.array([1500.0, 1500.0, 1975.0, 1975.0, 2025.0, 2025.0, 2500.0, 2500.0]),
+        )
+
+        self.assertEqual(GdsPolygonsRaw(fullpath, by_spec_filter=[(4, 0)]).nb_polygons, 2)
+        self.assertEqual(GdsPolygonsRaw(fullpath, by_spec_filter=[(1, 0), (4, 0)]).nb_polygons, 4)
+        self.assertEqual(GdsPolygonsRaw(fullpath, by_spec_filter=[(9, 9)]).nb_polygons, 0)
+
+    def test_cells(self):
+        # example1 has a referenced 'cell1' (two polygons) and a top-level 'all' (four).
+        fullpath = folder / "example1.gds"
+
+        gpols = GdsPolygonsRaw(fullpath, unit="nm", cells=["cell1"])
+        self.assertEqual(gpols.nb_polygons, 2)
+        np_equal(gpols.labels, [0, 1])
+
+        self.assertEqual(GdsPolygonsRaw(fullpath, cells=["all"]).nb_polygons, 4)
+        self.assertEqual(GdsPolygonsRaw(fullpath, cells=["cell1", "all"]).nb_polygons, 6)
+
+        self.assertRaises(KeyError, GdsPolygonsRaw, fullpath, cells=["does_not_exist"])
+
 
 if __name__ == "__main__":
     unittest.main()

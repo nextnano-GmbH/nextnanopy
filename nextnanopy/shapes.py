@@ -1,7 +1,6 @@
 import warnings
-from itertools import chain
 
-import gdspy
+import gdstk
 import matplotlib.pyplot as plt
 import numpy as np
 import shapely
@@ -79,25 +78,18 @@ class GdsPolygonsRaw:
 
     def _load_polygons_xy(self, by_spec_filter=None, cells=None):
         """Read the GDSII polygons into `polygons_xy` and return them."""
-        if by_spec_filter is not None:
-            by_spec = True
-        else:
-            by_spec = False
-
-        gds_lib = gdspy.GdsLibrary(infile=self.fullpath)
-        xys = []
+        gds_lib = gdstk.read_gds(self.fullpath)
         if cells is not None:
-            list_of_cells = [gds_lib.cells[name] for name in cells if name in gds_lib.cells]
+            list_of_cells = [gds_lib[name] for name in cells]
         else:
             list_of_cells = gds_lib.top_level()
+
+        specs = set(by_spec_filter) if by_spec_filter is not None else None
+        xys = []
         for cell in list_of_cells:
-            # TODO test by_spec
-            pols = cell.get_polygons(by_spec=by_spec)
-            if by_spec:
-                selected_lists = (pols.get(spec, []) for spec in by_spec_filter)
-                pols = list(chain.from_iterable(selected_lists))
-            pols = [pi * gds_lib.unit for pi in pols]
-            xys.extend(pols)
+            for polygon in cell.get_polygons():
+                if specs is None or (polygon.layer, polygon.datatype) in specs:
+                    xys.append(polygon.points * gds_lib.unit)
         self.polygons_xy = xys
         return xys
 
