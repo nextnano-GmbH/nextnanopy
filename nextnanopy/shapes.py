@@ -1,10 +1,11 @@
 import warnings
 
-import gdstk
 import matplotlib.pyplot as plt
 import numpy as np
 import shapely
 from cycler import cycler
+
+from nextnanopy.gds import get_polygons, load_library
 
 units_factor = {
     "nm": 1e-9,
@@ -77,21 +78,11 @@ class GdsPolygonsRaw:
         self._set_default_labels()
 
     def _load_polygons_xy(self, by_spec_filter=None, cells=None):
-        """Read the GDSII polygons into `polygons_xy` and return them."""
-        gds_lib = gdstk.read_gds(self.fullpath)
-        if cells is not None:
-            list_of_cells = [gds_lib[name] for name in cells]
-        else:
-            list_of_cells = gds_lib.top_level()
-
-        specs = set(by_spec_filter) if by_spec_filter is not None else None
-        xys = []
-        for cell in list_of_cells:
-            for polygon in cell.get_polygons():
-                if specs is None or (polygon.layer, polygon.datatype) in specs:
-                    xys.append(polygon.points * gds_lib.unit)
-        self.polygons_xy = xys
-        return xys
+        """Read the GDSII polygons into `polygons_xy` and return them, in metres."""
+        library = load_library(self.fullpath, unit=units_factor["m"])
+        polygons = get_polygons(library, cells=cells, layers=by_spec_filter)
+        self.polygons_xy = [polygon.points for polygon in polygons]
+        return self.polygons_xy
 
     def _set_default_labels(self):
         if len(self.labels) == 0:
