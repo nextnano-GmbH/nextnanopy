@@ -28,9 +28,8 @@ class GdsPolygonsRaw:
         self.fullpath = fullpath
         self._labels = []
         self._unit = "m"
-        self.load(by_spec_filter=by_spec_filter, cells=cells)
+        self._load(by_spec_filter=by_spec_filter, cells=cells)
         self.unit = unit
-        self.added_labels = []
 
     @property
     def xy(self):
@@ -74,11 +73,12 @@ class GdsPolygonsRaw:
 
         return [SlicedPolygon(pol_xy) for pol_xy in self.polygons_xy]
 
-    def load(self, by_spec_filter=None, cells=None):
-        self.load_polygons_xy(by_spec_filter=by_spec_filter, cells=cells)
-        self.set_default_labels()
+    def _load(self, by_spec_filter=None, cells=None):
+        self._load_polygons_xy(by_spec_filter=by_spec_filter, cells=cells)
+        self._set_default_labels()
 
-    def load_polygons_xy(self, by_spec_filter=None, cells=None):
+    def _load_polygons_xy(self, by_spec_filter=None, cells=None):
+        """Read the GDSII polygons into `polygons_xy` and return them."""
         if by_spec_filter is not None:
             by_spec = True
         else:
@@ -101,7 +101,7 @@ class GdsPolygonsRaw:
         self.polygons_xy = xys
         return xys
 
-    def set_default_labels(self):
+    def _set_default_labels(self):
         if len(self.labels) == 0:
             self.labels = np.arange(self.nb_polygons)
 
@@ -174,9 +174,6 @@ class GdsPolygonsRaw:
         for _ in polygon:
             x, y = zip(*polygon, strict=True)
             ax.fill(x, y, label=label, **fill_kw)
-        # if label not in self.added_labels:
-        #     ax.legend(loc='upper right')
-        #     self.added_labels.append(label)
         return ax
 
     def clip(self, clip_box: tuple):
@@ -204,4 +201,4 @@ class GdsPolygonsRaw:
                     clipped_polygons.append(p.exterior.coords)
 
         self.polygons_xy = clipped_polygons
-        self.set_default_labels()
+        self._set_default_labels()
