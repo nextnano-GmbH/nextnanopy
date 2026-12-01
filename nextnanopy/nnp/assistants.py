@@ -94,7 +94,16 @@ class InputAssistant:
 
     # -- Specific methods
     def equal_lines(self, **kwargs):
-        content = [self.equal(key, value) for key, value in kwargs.items()]
+        """Return one `key = value` line per keyword, leaving out those that are None.
+
+        Notes
+        -----
+        A None value means "this keyword does not appear in the block", so an
+        optional keyword can be passed straight through instead of assembling the
+        dict conditionally at every call site. No nextnano++ keyword takes a
+        literal None, so nothing can be expressed only by emitting one.
+        """
+        content = [self.equal(key, value) for key, value in kwargs.items() if value is not None]
         return self.lines(*content)
 
     def equal_block(self, name, equal_kw):
@@ -362,24 +371,77 @@ class InputAssistant:
         return self.merge_blocks("impurities", *blocks)
 
     # - Contacts
-    def contacts_schottky(self, name, bias, barrier, steps=1):
+    def _check_bias(self, bias):
         if bias == []:
             raise ValueError("bias could be a number or non-zero length list of numbers")
-        if steps == 1:
-            return self.equal_block("schottky", dict(name=name, bias=bias, barrier=barrier))
-        else:
-            return self.equal_block(
-                "schottky", dict(name=name, bias=bias, barrier=barrier, steps=steps)
-            )
 
-    def contacts_fermi(self, name, bias, steps=1):
-        if bias == []:
-            raise ValueError("bias could be a number or non-zero length list of numbers")
+    def contacts_schottky(self, name, bias, barrier, steps=None):
+        """Return a `schottky{}` contact block.
+
+        Parameters
+        ----------
+        name : str
+            Contact name, as a region's `contact{}` block spells it.
+        bias : float or list of float
+            Applied bias, or the biases to sweep through.
+        barrier : float
+            Schottky barrier height, in eV.
+        steps : int, default=None
+            Number of bias steps. Left out of the block when None, so nextnano++
+            applies its own default.
+
+        Raises
+        ------
+        ValueError
+            If `bias` is an empty list.
+        """
+        self._check_bias(bias)
+        return self.equal_block(
+            "schottky", dict(name=name, bias=bias, barrier=barrier, steps=steps)
+        )
+
+    def contacts_fermi(self, name, bias, steps=None):
+        """Return a `fermi{}` contact block.
+
+        Parameters
+        ----------
+        name : str
+            Contact name, as a region's `contact{}` block spells it.
+        bias : float or list of float
+            Applied bias, or the biases to sweep through.
+        steps : int, default=None
+            Number of bias steps. Left out of the block when None, so nextnano++
+            applies its own default.
+
+        Raises
+        ------
+        ValueError
+            If `bias` is an empty list.
+        """
+        self._check_bias(bias)
         return self.equal_block("fermi", dict(name=name, bias=bias, steps=steps))
 
-    def contacts_ohmic(self, name, bias, shift=0, steps=1):
-        if bias == []:
-            raise ValueError("bias could be a number or non-zero length list of numbers")
+    def contacts_ohmic(self, name, bias, shift=0, steps=None):
+        """Return an `ohmic{}` contact block.
+
+        Parameters
+        ----------
+        name : str
+            Contact name, as a region's `contact{}` block spells it.
+        bias : float or list of float
+            Applied bias, or the biases to sweep through.
+        shift : float, default=0
+            Fermi-level shift, in eV.
+        steps : int, default=None
+            Number of bias steps. Left out of the block when None, so nextnano++
+            applies its own default.
+
+        Raises
+        ------
+        ValueError
+            If `bias` is an empty list.
+        """
+        self._check_bias(bias)
         return self.equal_block("ohmic", dict(name=name, bias=bias, shift=shift, steps=steps))
 
     def contacts_block(self, *blocks):
