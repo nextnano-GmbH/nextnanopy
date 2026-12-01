@@ -638,52 +638,80 @@ class DeviceBuilder:
                 )
         return findings
 
-    def contacts_text(self) -> str:
+    def contacts_text(self, *, block: bool = True) -> str:
         """Return the declared contacts as nextnano++ input text.
 
+        Parameters
+        ----------
+        block : bool, default=True
+            True returns the whole `contacts{}` block. False returns the blocks
+            inside it, joined and unindented, for splicing into a `contacts{}`
+            block the input file already has.
+
         Notes
         -----
-        A fragment to splice into an input file: the contacts block and nothing
-        else. It is an empty string when no contact is declared, rather than an
-        empty block.
+        A fragment to splice into an input file: the contacts and nothing else.
+        It is an empty string when no contact is declared, whatever `block` says,
+        rather than an empty block.
         """
-        return _builder.contacts_text(self)
+        return _builder.contacts_text(self, block=block)
 
-    def impurities_text(self) -> str:
+    def impurities_text(self, *, block: bool = True) -> str:
         """Return the declared impurities as nextnano++ input text.
 
+        Parameters
+        ----------
+        block : bool, default=True
+            True returns the whole `impurities{}` block. False returns the blocks
+            inside it, joined and unindented, for splicing into a `impurities{}`
+            block the input file already has.
+
         Notes
         -----
-        A fragment to splice into an input file: the impurities block and nothing
-        else. It is an empty string when no impurity is declared, rather than an
-        empty block.
+        A fragment to splice into an input file: the impurities and nothing else.
+        It is an empty string when no impurity is declared, whatever `block` says,
+        rather than an empty block.
         """
-        return _builder.impurities_text(self)
+        return _builder.impurities_text(self, block=block)
 
-    def structure_text(self) -> str:
+    def structure_text(self, *, block: bool = True) -> str:
         """Return the added regions as nextnano++ input text.
 
+        Parameters
+        ----------
+        block : bool, default=True
+            True returns the whole `structure{}` block. False returns the blocks
+            inside it, joined and unindented, for splicing into a `structure{}`
+            block the input file already has.
+
         Notes
         -----
-        A fragment to splice into an input file: the structure block and nothing
-        else. It is an empty string when no region was added, rather than an empty
-        block.
+        A fragment to splice into an input file: the regions and nothing else. It
+        is an empty string when no region was added, whatever `block` says, rather
+        than an empty block.
         """
-        return _builder.structure_text(self)
+        return _builder.structure_text(self, block=block)
 
-    def grid_text(self) -> str:
+    def grid_text(self, *, block: bool = True) -> str:
         """Return the declared grid lines as nextnano++ input text.
 
+        Parameters
+        ----------
+        block : bool, default=True
+            True returns the whole `grid{}` block. False returns the blocks
+            inside it, joined and unindented, for splicing into a `grid{}`
+            block the input file already has.
+
         Notes
         -----
-        A fragment to splice into an input file: the grid block and nothing else.
-        It is an empty string when no grid line was added, rather than an empty
-        block.
+        A fragment to splice into an input file: the grid and nothing else. It is
+        an empty string when no grid line was added, whatever `block` says, rather
+        than an empty block.
 
         The axis blocks come out in x, y, z order whatever order they were
         declared in, and each axis's lines sorted by position.
         """
-        return _builder.grid_text(self)
+        return _builder.grid_text(self, block=block)
 
     def text(self) -> str:
         """Return the whole device as nextnano++ input text.
@@ -694,6 +722,10 @@ class DeviceBuilder:
         impurities, contacts and structure blocks in that order, separated by
         blank lines, with any absent section left out. There is no `global{}`
         block and no solver settings, so the result does not run on its own.
+
+        Every section is enclosed in its own block. Splicing into an input file
+        that already has one of them means calling that section's own method with
+        `block=False` instead.
         """
         return _builder.text(self)
 

@@ -828,6 +828,73 @@ class TestGridDeclaration(unittest.TestCase):
         self.assertEqual(self.device.grid["x"].lines, {0: 2.5, 50: 2.5})
 
 
+class TestUnwrappedBlocks(unittest.TestCase):
+    """The `block=False` form of each section: the inner blocks, no enclosing block."""
+
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_contacts(self):
+        self.device.add_contact("up", barrier=0.75)
+        self.device.add_contact("down", kind="fermi", bias=0.1)
+        self.assertEqual(
+            self.device.contacts_text(block=False),
+            IA.lines(IA.contacts_schottky("up", 0.0, 0.75), IA.contacts_fermi("down", 0.1)),
+        )
+
+    def test_impurities(self):
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.assertEqual(
+            self.device.impurities_text(block=False),
+            IA.impurities_donor("Si", 0.05, 2),
+        )
+
+    def test_grid(self):
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        self.device.add_grid_lines("z", EXTENT, spacing=1.0)
+        self.assertEqual(
+            self.device.grid_text(block=False),
+            IA.lines(IA.grid_x((0, 2.5), (50, 2.5)), IA.grid_z((0, 1.0), (20, 1.0))),
+        )
+
+    def test_structure(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], name="pad")
+        self.assertEqual(
+            self.device.structure_text(block=False),
+            IA.lines("# pad", IA.region_block(prism(SQUARE_10), IA.region_binary("GaAs"))),
+        )
+
+    def test_the_enclosing_block_is_the_only_difference(self):
+        self.device.add_contact("up", barrier=0.75)
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        for name, method in (
+            ("contacts", self.device.contacts_text),
+            ("grid", self.device.grid_text),
+            ("impurities", self.device.impurities_text),
+            ("structure", self.device.structure_text),
+        ):
+            with self.subTest(block=name):
+                inner = method(block=False)
+                self.assertFalse(inner.startswith(f"{name}{{"))
+                self.assertEqual(method(), IA.merge_blocks(name, inner))
+
+    def test_block_true_is_the_default(self):
+        self.device.add_contact("up", barrier=0.75)
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.assertEqual(self.device.contacts_text(), self.device.contacts_text(block=True))
+        self.assertEqual(self.device.structure_text(), self.device.structure_text(block=True))
+
+    def test_an_empty_section_is_empty_either_way(self):
+        for block in (True, False):
+            with self.subTest(block=block):
+                self.assertEqual(self.device.contacts_text(block=block), "")
+                self.assertEqual(self.device.impurities_text(block=block), "")
+                self.assertEqual(self.device.grid_text(block=block), "")
+                self.assertEqual(self.device.structure_text(block=block), "")
+
+
 class TestText(unittest.TestCase):
     def setUp(self):
         self.device = DeviceBuilder(make_library())

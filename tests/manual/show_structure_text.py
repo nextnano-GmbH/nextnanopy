@@ -6,8 +6,9 @@ Run it by hand, from anywhere:
 
 It prints a union region and a per-polygon one, both material forms, a contact
 and a doping inside a region, an axis permutation, the orientation
-normalization, the empty-registry case, `text()` with every section, and the
-message behind every rejection `add_region` can raise. Nothing is asserted: the
+normalization, the empty-registry case, `text()` with every section, the
+`block=False` form of a section, and the message behind every rejection
+`add_region` can raise. Nothing is asserted: the
 output is there to be read against nextnano++'s `structure{}` reference.
 
 The layout is built in memory, so no .gds file is involved: a square on layer
@@ -158,6 +159,18 @@ def show_validate():
     print("See show_grid_text.py for the other kind of finding: a region outside the grid.")
 
 
+def show_unwrapped():
+    rule("block=False: the inner blocks, for an input file that has the block already")
+    dev = device()
+    dev.add_contact("gate", barrier=0.75)
+    dev.add_region((0, 20), "GaAs", layers=[(1, 0)], contact="gate", name="gate")
+    print("structure_text(block=False) -- no enclosing structure{ }, no indentation:\n")
+    print(dev.structure_text(block=False))
+    print("\ncontacts_text(block=False):\n")
+    print(dev.contacts_text(block=False))
+    print("\nEvery *_text method takes the flag; text() always encloses each section.")
+
+
 def show_rejections():
     rule("what add_region refuses")
     dev = device()
@@ -192,6 +205,7 @@ def main():
     show_empty()
     show_text()
     show_validate()
+    show_unwrapped()
     show_rejections()
 
 

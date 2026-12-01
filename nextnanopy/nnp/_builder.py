@@ -19,37 +19,38 @@ from nextnanopy.nnp.assistants import InputAssistant
 _ia = InputAssistant()
 
 
-def contacts_text(device) -> str:
+def contacts_text(device, block=True) -> str:
     """Return the `contacts{}` block, or an empty string if no contact is declared."""
     contacts = list(device.contacts.values())
-    if not contacts:
-        return ""
-    return _ia.contacts_block(*[_contact_text(contact) for contact in contacts])
+    blocks = [_contact_text(contact) for contact in contacts]
+    return _wrapped(_ia.contacts_block, blocks, block)
 
 
-def impurities_text(device) -> str:
+def impurities_text(device, block=True) -> str:
     """Return the `impurities{}` block, or an empty string if none is declared."""
     impurities = list(device.impurities.values())
-    if not impurities:
-        return ""
-    return _ia.impurities_block(*[_impurity_text(impurity) for impurity in impurities])
+    blocks = [_impurity_text(impurity) for impurity in impurities]
+    return _wrapped(_ia.impurities_block, blocks, block)
 
 
-def grid_text(device) -> str:
+def grid_text(device, block=True) -> str:
     """Return the `grid{}` block, or an empty string if no grid line was added."""
     grid = device.grid
     blocks = [_grid_axis_text(grid[axis]) for axis in ("x", "y", "z") if axis in grid]
+    return _wrapped(_ia.grid_block, blocks, block)
+
+
+def structure_text(device, block=True) -> str:
+    """Return the `structure{}` block, or an empty string if no region was added."""
+    blocks = [_region_text(region) for region in device.regions]
+    return _wrapped(_ia.structure_block, blocks, block)
+
+
+def _wrapped(enclose, blocks, block) -> str:
+    """Join `blocks`, enclosed by `enclose` unless `block` is false. Empty stays empty."""
     if not blocks:
         return ""
-    return _ia.grid_block(*blocks)
-
-
-def structure_text(device) -> str:
-    """Return the `structure{}` block, or an empty string if no region was added."""
-    regions = list(device.regions)
-    if not regions:
-        return ""
-    return _ia.structure_block(*[_region_text(region) for region in regions])
+    return enclose(*blocks) if block else _ia.lines(*blocks)
 
 
 def text(device) -> str:
