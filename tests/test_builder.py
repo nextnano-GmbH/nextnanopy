@@ -4,7 +4,7 @@ from pathlib import Path
 import gdstk
 
 from nextnanopy.nnp.assistants import InputAssistant
-from nextnanopy.nnp.gds import ContactSpec, DeviceBuilder
+from nextnanopy.nnp.gds import ContactSpec, DeviceBuilder, ImpuritySpec
 
 IA = InputAssistant()
 
@@ -50,8 +50,10 @@ class TestConstruction(unittest.TestCase):
         library = make_library()
         self.assertIs(DeviceBuilder(library).library, library)
 
-    def test_no_contact_is_declared_to_begin_with(self):
-        self.assertEqual(DeviceBuilder(make_library()).contacts, {})
+    def test_nothing_is_declared_to_begin_with(self):
+        device = DeviceBuilder(make_library())
+        self.assertEqual(device.contacts, {})
+        self.assertEqual(device.impurities, {})
 
 
 class TestContactText(unittest.TestCase):
@@ -187,6 +189,93 @@ class TestContactDeclaration(unittest.TestCase):
         self.assertEqual(
             self.device.contacts, {"gate": ContactSpec("gate", "schottky", 0, 0.75, None)}
         )
+
+
+class TestImpurityText(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_donor(self):
+        self.device.add_impurity("Si", kind="donor", energy=0.05, degeneracy=2)
+        self.assertEqual(
+            self.device.impurities_text(),
+            IA.impurities_block(IA.impurities_donor("Si", 0.05, 2)),
+        )
+
+    def test_acceptor(self):
+        self.device.add_impurity("C", kind="acceptor", energy=0.03, degeneracy=4)
+        self.assertEqual(
+            self.device.impurities_text(),
+            IA.impurities_block(IA.impurities_acceptor("C", 0.03, 4)),
+        )
+
+    def test_donor_is_the_default_kind(self):
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.assertIn("donor{", self.device.impurities_text())
+
+    def test_several_impurities_follow_declaration_order(self):
+        self.device.add_impurity("C", kind="acceptor", energy=0.03, degeneracy=4)
+        self.device.add_impurity("Si", kind="donor", energy=0.05, degeneracy=2)
+        self.assertEqual(list(self.device.impurities), ["C", "Si"])
+        self.assertEqual(
+            self.device.impurities_text(),
+            IA.impurities_block(
+                IA.impurities_acceptor("C", 0.03, 4),
+                IA.impurities_donor("Si", 0.05, 2),
+            ),
+        )
+
+    def test_one_block_holds_them_all(self):
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.device.add_impurity("C", kind="acceptor", energy=0.03, degeneracy=4)
+        text = self.device.impurities_text()
+        self.assertEqual(text.count("impurities{"), 1)
+        self.assertTrue(text.startswith("impurities{"))
+
+    def test_no_impurities_render_as_nothing(self):
+        self.assertEqual(self.device.impurities_text(), "")
+
+
+class TestImpurityDeclaration(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_identical_redeclaration_is_a_no_op(self):
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.assertEqual(self.device.impurities, {"Si": ImpuritySpec("Si", "donor", 0.05, 2)})
+
+    def test_conflicting_redeclaration_raises(self):
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        with self.assertRaises(ValueError):
+            self.device.add_impurity("Si", energy=0.06, degeneracy=2)
+
+    def test_unknown_kind_raises(self):
+        with self.assertRaises(ValueError):
+            self.device.add_impurity("Si", kind="dopant", energy=0.05, degeneracy=2)
+
+    def test_a_dopant_needs_energy_and_degeneracy(self):
+        for kind in ("donor", "acceptor"):
+            for kwargs in (dict(energy=0.05), dict(degeneracy=2), {}):
+                with self.subTest(kind=kind, kwargs=kwargs), self.assertRaises(ValueError):
+                    self.device.add_impurity("Si", kind=kind, **kwargs)
+
+    def test_charge_is_not_a_kind_the_builder_takes(self):
+        with self.assertRaises(ValueError):
+            self.device.add_impurity("fixed", kind="charge", energy=0.05, degeneracy=2)
+
+    def test_impurities_property_is_a_copy(self):
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        impurities = self.device.impurities
+        impurities["Si"] = None
+        impurities["extra"] = None
+        self.assertEqual(self.device.impurities, {"Si": ImpuritySpec("Si", "donor", 0.05, 2)})
+
+    def test_a_contact_and_an_impurity_may_share_a_name(self):
+        self.device.add_contact("Si", barrier=0.75)
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.assertEqual(list(self.device.contacts), ["Si"])
+        self.assertEqual(list(self.device.impurities), ["Si"])
 
 
 if __name__ == "__main__":

@@ -27,6 +27,14 @@ def contacts_text(device) -> str:
     return _ia.contacts_block(*[_contact_text(contact) for contact in contacts])
 
 
+def impurities_text(device) -> str:
+    """Return the `impurities{}` block, or an empty string if none is declared."""
+    impurities = list(device.impurities.values())
+    if not impurities:
+        return ""
+    return _ia.impurities_block(*[_impurity_text(impurity) for impurity in impurities])
+
+
 def _contact_text(contact):
     if contact.kind == "schottky":
         return _ia.contacts_schottky(contact.name, contact.bias, contact.barrier)
@@ -35,3 +43,11 @@ def _contact_text(contact):
     if contact.kind == "ohmic":
         return _ia.contacts_ohmic(contact.name, contact.bias, shift=contact.shift)
     raise ValueError(f"{contact.kind!r} is not a nextnano++ contact kind")
+
+
+def _impurity_text(impurity):
+    if impurity.kind == "donor":
+        return _ia.impurities_donor(impurity.name, impurity.energy, impurity.degeneracy)
+    if impurity.kind == "acceptor":
+        return _ia.impurities_acceptor(impurity.name, impurity.energy, impurity.degeneracy)
+    raise ValueError(f"{impurity.kind!r} is not a nextnano++ impurity kind")

@@ -27,6 +27,10 @@ from nextnanopy.gds import load_library
 from nextnanopy.nnp import _builder
 
 _CONTACT_KINDS = ("schottky", "fermi", "ohmic")
+# TODO: nextnano++ also has impurities{ charge{} }, a fixed charge with a sign
+# instead of an ionization energy. Left out until it is clear whether a device
+# built from a layout has any use for it.
+_IMPURITY_KINDS = ("donor", "acceptor")
 
 
 @dataclass
@@ -46,6 +50,16 @@ class ContactSpec:
     bias: float | list
     barrier: float | None
     shift: float | None
+
+
+@dataclass
+class ImpuritySpec:
+    """One impurity declaration, in nextnano++'s terms."""
+
+    name: str
+    kind: str
+    energy: float
+    degeneracy: float
 
 
 class DeviceBuilder:
@@ -71,6 +85,9 @@ class DeviceBuilder:
     contacts : dict of str to ContactSpec
         The declared contacts, keyed by name, in declaration order. A copy:
         changing it does not reach the builder.
+    impurities : dict of str to ImpuritySpec
+        The declared impurities, keyed by name, in declaration order. A copy,
+        like `contacts`.
 
     Notes
     -----
@@ -96,6 +113,7 @@ class DeviceBuilder:
         else:
             self._library = load_library(library, unit=unit)
         self._contacts: dict[str, ContactSpec] = {}
+        self._impurities: dict[str, ImpuritySpec] = {}
 
     @property
     def library(self) -> gdstk.Library:
@@ -109,7 +127,11 @@ class DeviceBuilder:
     def contacts(self) -> dict[str, ContactSpec]:
         return dict(self._contacts)
 
-    def add_contact(self, name, kind="schottky", *, bias=0.0, barrier=None, shift=None, steps=None):
+    @property
+    def impurities(self) -> dict[str, ImpuritySpec]:
+        return dict(self._impurities)
+
+    def add_contact(self, name, kind="schottky", *, bias=0.0, barrier=None, shift=None):
         """Declare a contact, to be referred to by name elsewhere in the device.
 
         Parameters
@@ -161,14 +183,46 @@ class DeviceBuilder:
         # declarations that differ only in spelling out a default compare equal.
         if kind == "ohmic" and shift is None:
             shift = 0
-        contact = ContactSpec(name, kind, bias, barrier, shift)
-        declared = self._contacts.get(name)
-        if declared is not None and declared != contact:
-            raise ValueError(
-                f"contact {name!r} is already declared as {declared}, "
-                f"which conflicts with {contact}"
-            )
-        self._contacts[name] = contact
+        self._declare(self._contacts, ContactSpec(name, kind, bias, barrier, shift), "contact")
+
+    def add_impurity(self, name, kind="donor", *, energy=None, degeneracy=None):
+        """Declare an impurity, to be referred to by name by a region's doping.
+
+        Parameters
+        ----------
+        name : str
+            The impurity's name, as a region's doping refers to it.
+        kind : str, default="donor"
+            Either ``"donor"`` or ``"acceptor"``.
+        energy : float, default=None
+            Ionization energy, in eV. Required.
+        degeneracy : float, default=None
+            Degeneracy of the dopant level. Required.
+
+        Raises
+        ------
+        ValueError
+            - `kind` is neither of the two kinds.
+            - `energy` or `degeneracy` is missing.
+            - `name` is already declared with different parameters.
+
+        Notes
+        -----
+        The parameter names and the set of kinds follow nextnano++'s
+        `impurities{}` blocks. `energy` and `degeneracy` have no default here
+        because neither has one there.
+
+        Nothing here checks that a region's doping names an impurity a dopant can
+        be, only that the name is declared: whether nextnano++ accepts a given
+        impurity as a doping target is its own business.
+        """
+        if kind not in _IMPURITY_KINDS:
+            raise ValueError(f"kind must be one of {_IMPURITY_KINDS}, not {kind!r}")
+        for label, value in (("an energy", energy), ("a degeneracy", degeneracy)):
+            if value is None:
+                raise ValueError(f"{kind} impurities need {label}")
+
+        self._declare(self._impurities, ImpuritySpec(name, kind, energy, degeneracy), "impurity")
 
     def contacts_text(self) -> str:
         """Return the declared contacts as nextnano++ input text.
@@ -180,3 +234,24 @@ class DeviceBuilder:
         empty block.
         """
         return _builder.contacts_text(self)
+
+    def impurities_text(self) -> str:
+        """Return the declared impurities as nextnano++ input text.
+
+        Notes
+        -----
+        A fragment to splice into an input file: the impurities block and nothing
+        else. It is an empty string when no impurity is declared, rather than an
+        empty block.
+        """
+        return _builder.impurities_text(self)
+
+    def _declare(self, registry, spec, what):
+        """Put `spec` in `registry` under its name, rejecting a conflicting redeclaration."""
+        declared = registry.get(spec.name)
+        if declared is not None and declared != spec:
+            raise ValueError(
+                f"{what} {spec.name!r} is already declared as {declared}, "
+                f"which conflicts with {spec}"
+            )
+        registry[spec.name] = spec
