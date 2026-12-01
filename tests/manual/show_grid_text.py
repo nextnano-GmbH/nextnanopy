@@ -6,10 +6,11 @@ Run it by hand, from anywhere:
 
 It prints one axis on its own, several axes together, lines declared out of
 order and refined by a second call, the empty case, `grid{}` in its place in
-`text()`, what `validate()` says about a region that reaches outside the grid,
-and the message behind every rejection `add_grid_lines` can raise. Nothing is
-asserted: the output is there to be read against nextnano++'s `grid{}`
-reference.
+`text()`, lines matched to every point of every region on all axes and on
+chosen ones, what `validate()` says about a region that reaches outside the
+grid, and the message behind every rejection `add_grid_lines` can raise.
+Nothing is asserted: the output is there to be read against nextnano++'s
+`grid{}` reference.
 
 Grid lines need no geometry, so most of this runs on an empty in-memory library.
 
@@ -21,6 +22,7 @@ import gdstk
 from nextnanopy.nnp.gds import DeviceBuilder
 
 SQUARE_10 = [(0, 0), (10, 0), (10, 10), (0, 10)]
+TRIANGLE_25 = [(0, 20), (10, 20), (0, 30)]
 
 
 def rule(title):
@@ -74,6 +76,15 @@ def one_polygon_library():
     return library
 
 
+def two_polygon_library():
+    top = gdstk.Cell("top")
+    top.add(gdstk.Polygon(SQUARE_10, layer=1, datatype=0))
+    top.add(gdstk.Polygon(TRIANGLE_25, layer=2, datatype=0))
+    library = gdstk.Library(unit=1e-9)
+    library.add(top)
+    return library
+
+
 def show_in_text():
     rule("grid{} comes first in text()")
     dev = DeviceBuilder(one_polygon_library())
@@ -83,6 +94,55 @@ def show_in_text():
     dev.add_impurity("Si", energy=0.05, degeneracy=2)
     dev.add_region((0, 20), "GaAs", layers=[(1, 0)], contact="gate", doping=("Si", 1e18))
     print(dev.text())
+
+
+def show_from_regions():
+    rule("lines matched to every point of every region")
+    dev = DeviceBuilder(two_polygon_library())
+    dev.add_region((0, 20), "GaAs", layers=[(1, 0)], name="square")
+    dev.add_region((20, 25), "AlAs", layers=[(2, 0)], name="triangle")
+    dev.add_grid_lines_from_regions(spacing=1.0)
+    print("two regions: a square over z = [0, 20] and a triangle over z = [20, 25]")
+    print("vertices go on the in-plane axes, the extent ends on the extruded one\n")
+    print(dev.grid_text())
+    print(f"\nevery region is now covered: validate() -> {dev.validate()}")
+
+
+def show_from_regions_one_axis():
+    rule("the same, on chosen axes only")
+    dev = DeviceBuilder(two_polygon_library())
+    dev.add_region((0, 20), "GaAs", layers=[(1, 0)])
+    dev.add_region((20, 25), "AlAs", layers=[(2, 0)])
+    dev.add_grid_lines_from_regions(spacing=1.0, axes=("z",))
+    print("axes=('z',) -- only the extrusion boundaries\n")
+    print(dev.grid_text())
+
+    dev = DeviceBuilder(two_polygon_library())
+    dev.add_region((0, 20), "GaAs", layers=[(1, 0)], axes=("y", "z", "x"))
+    dev.add_grid_lines_from_regions(spacing=1.0)
+    print("\na region extruded along x puts its extent on x, not on z:")
+    print(f"   { ({axis: sorted(spec.lines) for axis, spec in dev.grid.items()}) }")
+
+
+def show_from_regions_with_explicit_lines():
+    rule("matched points on top of explicit lines")
+    dev = DeviceBuilder(one_polygon_library())
+    dev.add_region((0, 20), "GaAs", layers=[(1, 0)])
+    dev.add_grid_lines("z", [0, 20], spacing=1.0)
+    dev.add_grid_lines_from_regions(spacing=1.0, axes=("z",))
+    print("the extent ends were already declared with this spacing, so nothing is added:")
+    print(f"   {dev.grid['z'].lines}")
+
+    dev = DeviceBuilder(one_polygon_library())
+    dev.add_region((0, 20), "GaAs", layers=[(1, 0)])
+    dev.add_grid_lines("z", [0, 20], spacing=5.0)
+    try:
+        dev.add_grid_lines_from_regions(spacing=1.0, axes=("z",))
+    except ValueError as error:
+        print(
+            f"\nwith a different spacing it refuses rather than overriding:\n   ValueError: {error}"
+        )
+    print(f"   the axis is unchanged: {dev.grid['z'].lines}")
 
 
 def show_coverage():
@@ -135,6 +195,9 @@ def main():
     show_refinement()
     show_empty()
     show_in_text()
+    show_from_regions()
+    show_from_regions_one_axis()
+    show_from_regions_with_explicit_lines()
     show_coverage()
     show_rejections()
 

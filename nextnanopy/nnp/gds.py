@@ -19,6 +19,7 @@ a complete one: there is no `global{}` block and no solver settings.
 extra; `import nextnanopy` does not.
 """
 
+import bisect
 from dataclasses import dataclass, field
 
 import gdstk
@@ -28,7 +29,8 @@ from nextnanopy.gds import get_polygons, load_library
 from nextnanopy.nnp import _builder
 
 _AXES = ("x", "y", "z")
-# Slack when comparing a region's span against the grid's, in the builder's unit.
+# Slack when matching grid positions and when comparing a region's span against the
+# grid's, both in the builder's unit.
 # Converting a layout's coordinates perturbs them in the last bits of the mantissa,
 # so a vertex meant to sit exactly on the outermost grid line can land just past it.
 _GRID_TOLERANCE = 1e-6
@@ -109,6 +111,19 @@ def _span(region, axis) -> tuple:
     lows = [float(polygon[:, column].min()) for polygon in region.polygons]
     highs = [float(polygon[:, column].max()) for polygon in region.polygons]
     return (min(lows), max(highs))
+
+
+def _checked_spacing(spacing):
+    if spacing is None or float(spacing) <= 0:
+        raise ValueError(f"spacing must be positive, not {spacing!r}")
+    return spacing
+
+
+def _checked_grid_axes(axes) -> tuple:
+    axes = tuple(axes)
+    if not axes or len(set(axes)) != len(axes) or any(axis not in _AXES for axis in axes):
+        raise ValueError(f"axes must be one or more distinct axes out of {_AXES}, not {axes!r}")
+    return axes
 
 
 def _checked_extent(extent) -> tuple:
@@ -464,11 +479,15 @@ class DeviceBuilder:
         whose position lists overlap are safe as long as they agree. Changing a
         position's spacing is not: it raises, rather than letting the later call
         win silently.
+
+        A position within 1e-6 of a line already declared on this axis is taken
+        to be that line, rather than adding a second one beside it. The slack
+        matters for positions computed from a layout, where converting
+        coordinates perturbs them in the last bits of the mantissa.
         """
         if axis not in _AXES:
             raise ValueError(f"axis must be one of {_AXES}, not {axis!r}")
-        if spacing is None or float(spacing) <= 0:
-            raise ValueError(f"spacing must be positive, not {spacing!r}")
+        _checked_spacing(spacing)
         positions = list(positions)
         if not positions:
             raise ValueError("positions must hold at least one position")
@@ -477,17 +496,85 @@ class DeviceBuilder:
                 float(position)
             except (TypeError, ValueError) as error:
                 raise ValueError(f"positions must be numbers, not {position!r}") from error
+        self._add_lines(axis, positions, spacing)
 
+    def add_grid_lines_from_regions(self, *, spacing, axes=_AXES):
+        """Put a grid line at every point of every region added so far.
+
+        Parameters
+        ----------
+        spacing : float
+            The grid spacing at those positions, in the library's unit. Must be
+            positive.
+        axes : iterable of str, default=("x", "y", "z")
+            Which axes to put lines on, as one or more distinct names out of
+            ``"x"``, ``"y"`` and ``"z"``. The default covers all three.
+
+        Raises
+        ------
+        ValueError
+            - No region has been added yet.
+            - `axes` is empty, repeats an axis, or names something other than an
+              axis.
+            - `spacing` is not positive.
+            - A position is already declared on one of these axes with another
+              spacing.
+
+        Notes
+        -----
+        A region's points on its two in-plane axes are its polygons' vertices;
+        on the axis it is extruded along they are the two ends of its extent. A
+        region added with a permuted `axes` therefore contributes its extent to
+        whichever axis it was extruded along, not to z.
+
+        This reads the regions as they stand. A region added afterwards gets no
+        lines of its own, so call this last, or again.
+
+        One line per vertex: a polygon that approximates a curve has a vertex
+        every few nanometres and will put a grid line at each of them, which is
+        rarely what a simulation wants. Pick the axes deliberately, and check
+        `len(dev.grid[axis].lines)` on anything that was not drawn as a
+        rectangle.
+        """
+        _checked_spacing(spacing)
+        axes = _checked_grid_axes(axes)
+        if not self._regions:
+            raise ValueError(
+                "no region has been added yet, and the positions come from the regions"
+            )
+        for axis in axes:
+            positions = []
+            for region in self._regions:
+                column = region.axes.index(axis)
+                if column == 2:
+                    positions.extend(float(end) for end in region.extent)
+                else:
+                    positions.extend(
+                        float(value) for polygon in region.polygons for value in polygon[:, column]
+                    )
+            self._add_lines(axis, positions, spacing)
+
+    def _add_lines(self, axis, positions, spacing):
+        """Declare `positions` on `axis`, merging each into a line already within tolerance."""
         # Built into a copy and committed at the end, so a conflict half way through
-        # the list leaves the axis as it was rather than half updated.
+        # the positions leaves the axis as it was rather than half updated.
         lines = dict(self._grid[axis].lines) if axis in self._grid else {}
+        declared_positions = sorted(lines)
         for position in positions:
+            index = bisect.bisect_left(declared_positions, position - _GRID_TOLERANCE)
+            if (
+                index < len(declared_positions)
+                and declared_positions[index] <= position + _GRID_TOLERANCE
+            ):
+                position = declared_positions[index]
             declared = lines.get(position)
             if declared is not None and declared != spacing:
                 raise ValueError(
                     f"the {axis} grid already has a line at {position} with spacing "
                     f"{declared}, which conflicts with {spacing}"
                 )
+            if position not in lines:
+                bisect.insort(declared_positions, position)
             lines[position] = spacing
         self._grid[axis] = GridAxis(axis, lines)
 

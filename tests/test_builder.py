@@ -665,6 +665,105 @@ class TestGridText(unittest.TestCase):
         self.assertEqual(self.device.grid_text(), "")
 
 
+class TestGridFromRegions(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_every_axis_by_default(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.device.add_grid_lines_from_regions(spacing=1.0)
+        self.assertEqual(
+            {axis: sorted(spec.lines) for axis, spec in self.device.grid.items()},
+            {"x": [0.0, 10.0], "y": [0.0, 10.0], "z": [0.0, 20.0]},
+        )
+
+    def test_the_vertices_and_the_extent_reach_the_text(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(2, 5)])
+        self.device.add_grid_lines_from_regions(spacing=2.0)
+        self.assertEqual(
+            self.device.grid_text(),
+            IA.grid_block(
+                IA.grid_x((0.0, 2.0), (10.0, 2.0)),
+                IA.grid_y((20.0, 2.0), (30.0, 2.0)),
+                IA.grid_z((0.0, 2.0), (20.0, 2.0)),
+            ),
+        )
+
+    def test_one_axis_at_a_time(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.device.add_grid_lines_from_regions(spacing=1.0, axes=("z",))
+        self.assertEqual(list(self.device.grid), ["z"])
+        self.assertEqual(sorted(self.device.grid["z"].lines), [0.0, 20.0])
+
+    def test_the_extent_follows_the_region_axes(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], axes=("y", "z", "x"))
+        self.device.add_grid_lines_from_regions(spacing=1.0)
+        self.assertEqual(sorted(self.device.grid["x"].lines), [0.0, 20.0])
+        self.assertEqual(sorted(self.device.grid["y"].lines), [0.0, 10.0])
+        self.assertEqual(sorted(self.device.grid["z"].lines), [0.0, 10.0])
+
+    def test_every_region_contributes(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.device.add_region((20, 25), "AlAs", layers=[(2, 5)])
+        self.device.add_grid_lines_from_regions(spacing=1.0, axes=("y", "z"))
+        self.assertEqual(sorted(self.device.grid["y"].lines), [0.0, 10.0, 20.0, 30.0])
+        self.assertEqual(sorted(self.device.grid["z"].lines), [0.0, 20.0, 25.0])
+
+    def test_a_shared_vertex_gives_one_line(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(2, 0)])
+        self.device.add_grid_lines_from_regions(spacing=1.0, axes=("y",))
+        self.assertEqual(sorted(self.device.grid["y"].lines), [0.0, 10.0])
+
+    def test_a_position_within_tolerance_merges_into_the_declared_line(self):
+        self.device.add_grid_lines("x", [0, 10 + 1e-9], spacing=1.0)
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.device.add_grid_lines_from_regions(spacing=1.0, axes=("x",))
+        self.assertEqual(sorted(self.device.grid["x"].lines), [0, 10 + 1e-9])
+
+    def test_a_conflicting_spacing_raises_and_changes_nothing(self):
+        self.device.add_grid_lines("z", EXTENT, spacing=5.0)
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines_from_regions(spacing=1.0, axes=("z",))
+        self.assertEqual(self.device.grid["z"].lines, {0: 5.0, 20: 5.0})
+
+    def test_a_conflict_on_a_later_axis_leaves_the_earlier_one_written(self):
+        self.device.add_grid_lines("y", [0], spacing=5.0)
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines_from_regions(spacing=1.0, axes=("x", "y"))
+        self.assertEqual(sorted(self.device.grid["x"].lines), [0.0, 10.0])
+        self.assertEqual(self.device.grid["y"].lines, {0: 5.0})
+
+    def test_a_region_added_afterwards_gets_no_lines(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.device.add_grid_lines_from_regions(spacing=1.0, axes=("z",))
+        self.device.add_region((100, 200), "AlAs", layers=[(2, 5)])
+        self.assertEqual(sorted(self.device.grid["z"].lines), [0.0, 20.0])
+
+    def test_no_regions_raises(self):
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines_from_regions(spacing=1.0)
+
+    def test_axes_must_be_distinct_and_known(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        for axes in ((), ("x", "x"), ("x", "w"), "xyz w"):
+            with self.subTest(axes=axes), self.assertRaises(ValueError):
+                self.device.add_grid_lines_from_regions(spacing=1.0, axes=axes)
+
+    def test_a_non_positive_spacing_raises(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        for spacing in (0, -1.0, None):
+            with self.subTest(spacing=spacing), self.assertRaises(ValueError):
+                self.device.add_grid_lines_from_regions(spacing=spacing)
+
+    def test_matching_every_point_covers_every_region(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.device.add_region((20, 25), "AlAs", layers=[(2, 0)])
+        self.device.add_grid_lines_from_regions(spacing=1.0)
+        self.assertEqual(self.device.validate(), [])
+
+
 class TestGridDeclaration(unittest.TestCase):
     def setUp(self):
         self.device = DeviceBuilder(make_library())
