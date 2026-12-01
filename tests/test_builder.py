@@ -62,21 +62,21 @@ class TestContactText(unittest.TestCase):
         self.device.add_contact("gate", kind="schottky", bias=0.0, barrier=0.75)
         self.assertEqual(
             self.device.contacts_text(),
-            IA.contacts_block(IA.contacts_schottky("gate", 0.0, 0.75, steps=1)),
+            IA.contacts_block(IA.contacts_schottky("gate", 0.0, 0.75)),
         )
 
     def test_fermi(self):
-        self.device.add_contact("lead", kind="fermi", bias=[0.0, 0.1], steps=3)
+        self.device.add_contact("lead", kind="fermi", bias=0.1)
         self.assertEqual(
             self.device.contacts_text(),
-            IA.contacts_block(IA.contacts_fermi("lead", [0.0, 0.1], steps=3)),
+            IA.contacts_block(IA.contacts_fermi("lead", 0.1)),
         )
 
     def test_ohmic(self):
-        self.device.add_contact("source", kind="ohmic", bias=[0.2, 0.4], shift=0.05, steps=2)
+        self.device.add_contact("source", kind="ohmic", bias=0.2, shift=0.05)
         self.assertEqual(
             self.device.contacts_text(),
-            IA.contacts_block(IA.contacts_ohmic("source", [0.2, 0.4], shift=0.05, steps=2)),
+            IA.contacts_block(IA.contacts_ohmic("source", 0.2, shift=0.05)),
         )
 
     def test_omitted_ohmic_shift_is_declared_as_zero(self):
@@ -84,7 +84,7 @@ class TestContactText(unittest.TestCase):
         self.assertEqual(self.device.contacts["source"].shift, 0)
         self.assertEqual(
             self.device.contacts_text(),
-            IA.contacts_block(IA.contacts_ohmic("source", 0.0, shift=0, steps=1)),
+            IA.contacts_block(IA.contacts_ohmic("source", 0.0, shift=0)),
         )
 
     def test_schottky_is_the_default_kind(self):
@@ -99,25 +99,30 @@ class TestContactText(unittest.TestCase):
         self.assertEqual(
             self.device.contacts_text(),
             IA.contacts_block(
-                IA.contacts_fermi("b", 0.0, steps=1),
-                IA.contacts_ohmic("a", 0.0, shift=0, steps=1),
-                IA.contacts_schottky("c", 0.0, 0.5, steps=1),
+                IA.contacts_fermi("b", 0.0),
+                IA.contacts_ohmic("a", 0.0, shift=0),
+                IA.contacts_schottky("c", 0.0, 0.5),
             ),
         )
 
-    def test_a_swept_schottky_emits_its_steps(self):
-        self.device.add_contact("gate", kind="schottky", bias=[0.0, 0.5], barrier=0.75, steps=6)
-        self.assertEqual(
-            self.device.contacts_text(),
-            IA.contacts_block(IA.contacts_schottky("gate", [0.0, 0.5], 0.75, steps=6)),
-        )
+    def test_a_list_of_biases_is_emitted_as_it_stands(self):
+        sweep = [0.0, 0.25, 0.5, 0.75, 1.0]
+        self.device.add_contact("lead", kind="fermi", bias=sweep)
+        text = self.device.contacts_text()
+        self.assertEqual(text, IA.contacts_block(IA.contacts_fermi("lead", sweep)))
+        self.assertIn("bias = [0.0, 0.25, 0.5, 0.75, 1.0]", text)
+        self.assertEqual(self.device.contacts["lead"].bias, sweep)
 
-    def test_omitted_steps_fall_back_to_one(self):
-        self.device.add_contact("lead", kind="fermi", bias=[0.0, 0.1])
-        self.assertEqual(
-            self.device.contacts_text(),
-            IA.contacts_block(IA.contacts_fermi("lead", [0.0, 0.1], steps=1)),
-        )
+    def test_a_generated_sweep_reaches_the_text(self):
+        sweep = [round(0.1 * step, 2) for step in range(6)]
+        self.device.add_contact("gate", kind="schottky", bias=sweep, barrier=0.75)
+        self.assertIn("bias = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]", self.device.contacts_text())
+
+    def test_no_steps_keyword_is_ever_emitted(self):
+        self.device.add_contact("gate", kind="schottky", bias=[0.0, 0.5], barrier=0.75)
+        self.device.add_contact("lead", kind="fermi", bias=0.0)
+        self.device.add_contact("source", kind="ohmic", bias=[0.0, 0.1])
+        self.assertNotIn("steps", self.device.contacts_text())
 
     def test_no_contacts_render_as_nothing(self):
         self.assertEqual(self.device.contacts_text(), "")
@@ -131,7 +136,7 @@ class TestContactDeclaration(unittest.TestCase):
         self.device.add_contact("gate", kind="schottky", bias=0, barrier=0.75)
         self.device.add_contact("gate", kind="schottky", bias=0, barrier=0.75)
         self.assertEqual(
-            self.device.contacts, {"gate": ContactSpec("gate", "schottky", 0, 0.75, None, 1)}
+            self.device.contacts, {"gate": ContactSpec("gate", "schottky", 0, 0.75, None)}
         )
 
     def test_conflicting_redeclaration_raises(self):
@@ -158,25 +163,10 @@ class TestContactDeclaration(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 self.device.add_contact("gate", kind=kind, bias=0.0, shift=0.05, **extra)
 
-    def test_steps_needs_a_bias_sweep(self):
-        for kind, extra in (
-            ("schottky", {"barrier": 0.75}),
-            ("fermi", {}),
-            ("ohmic", {"shift": 0.05}),
-        ):
-            with self.subTest(kind=kind), self.assertRaises(ValueError):
-                self.device.add_contact("gate", kind=kind, bias=0.0, steps=3, **extra)
-
-    def test_steps_is_accepted_for_a_single_element_sweep(self):
-        self.device.add_contact("gate", kind="schottky", bias=[0.5], barrier=0.75, steps=3)
-        self.assertEqual(self.device.contacts["gate"].steps, 3)
-
     def test_declaring_a_default_matches_omitting_it(self):
-        self.device.add_contact("lead", kind="fermi", bias=[0.0, 0.1])
-        self.device.add_contact("lead", kind="fermi", bias=[0.0, 0.1], steps=1)
         self.device.add_contact("source", kind="ohmic", bias=0.0)
         self.device.add_contact("source", kind="ohmic", bias=0.0, shift=0)
-        self.assertEqual(list(self.device.contacts), ["lead", "source"])
+        self.assertEqual(list(self.device.contacts), ["source"])
 
     def test_an_inapplicable_parameter_stays_none(self):
         self.device.add_contact("gate", kind="schottky", bias=0.0, barrier=0.75)
@@ -184,7 +174,6 @@ class TestContactDeclaration(unittest.TestCase):
         self.assertIsNone(self.device.contacts["gate"].shift)
         self.assertIsNone(self.device.contacts["lead"].shift)
         self.assertIsNone(self.device.contacts["lead"].barrier)
-        self.assertEqual(self.device.contacts["lead"].steps, 1)
 
     def test_empty_bias_raises(self):
         with self.assertRaises(ValueError):
@@ -196,7 +185,7 @@ class TestContactDeclaration(unittest.TestCase):
         contacts["gate"] = None
         contacts["extra"] = None
         self.assertEqual(
-            self.device.contacts, {"gate": ContactSpec("gate", "schottky", 0, 0.75, None, 1)}
+            self.device.contacts, {"gate": ContactSpec("gate", "schottky", 0, 0.75, None)}
         )
 
 

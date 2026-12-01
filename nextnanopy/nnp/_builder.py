@@ -29,13 +29,9 @@ def contacts_text(device) -> str:
 
 def _contact_text(contact):
     if contact.kind == "schottky":
-        return _ia.contacts_schottky(
-            contact.name, contact.bias, contact.barrier, steps=contact.steps
-        )
+        return _ia.contacts_schottky(contact.name, contact.bias, contact.barrier)
     if contact.kind == "fermi":
-        return _ia.contacts_fermi(contact.name, contact.bias, steps=contact.steps)
+        return _ia.contacts_fermi(contact.name, contact.bias)
     if contact.kind == "ohmic":
-        return _ia.contacts_ohmic(
-            contact.name, contact.bias, shift=contact.shift, steps=contact.steps
-        )
+        return _ia.contacts_ohmic(contact.name, contact.bias, shift=contact.shift)
     raise ValueError(f"{contact.kind!r} is not a nextnano++ contact kind")

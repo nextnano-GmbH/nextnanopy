@@ -37,8 +37,8 @@ class ContactSpec:
     -----
     A `None` field means the kind has no such parameter -- `barrier` on anything
     but a schottky contact, `shift` on anything but an ohmic one. A parameter the
-    kind does take is always resolved to a value here, so `steps` is never `None`
-    and the writer emits the spec as it stands.
+    kind does take is resolved to a value here, so the writer emits the spec as it
+    stands.
     """
 
     name: str
@@ -46,7 +46,6 @@ class ContactSpec:
     bias: float | list
     barrier: float | None
     shift: float | None
-    steps: int
 
 
 class DeviceBuilder:
@@ -120,7 +119,7 @@ class DeviceBuilder:
         kind : str, default="schottky"
             One of ``"schottky"``, ``"fermi"`` or ``"ohmic"``.
         bias : float or list of float, default=0.0
-            The applied bias, or a list of biases to sweep. An empty list is
+            The applied bias, or the biases to step through. An empty list is
             rejected.
         barrier : float, default=None
             Schottky barrier height, in eV. Required for ``"schottky"`` and
@@ -128,10 +127,6 @@ class DeviceBuilder:
         shift : float, default=None
             Fermi-level shift, accepted for ``"ohmic"`` only. Omitting it on an
             ohmic contact declares a shift of 0.
-        steps : int, default=None
-            Number of bias points to sweep through. Accepted only when `bias` is a
-            list, since a single bias has nothing to step through. Omitting it
-            declares a single step.
 
         Raises
         ------
@@ -140,7 +135,6 @@ class DeviceBuilder:
             - `barrier` is missing for ``"schottky"``, or given for another kind.
             - `shift` is given for a kind other than ``"ohmic"``.
             - `bias` is an empty list.
-            - `steps` is given while `bias` is a single number.
             - `name` is already declared with different parameters.
 
         Notes
@@ -159,20 +153,15 @@ class DeviceBuilder:
             raise ValueError(f"barrier is a schottky parameter, not a {kind} one")
         if kind != "ohmic" and shift is not None:
             raise ValueError(f"shift is an ohmic parameter, not a {kind} one")
-        sweep = isinstance(bias, (list, tuple))
-        if sweep and len(bias) == 0:
+        if isinstance(bias, (list, tuple)) and len(bias) == 0:
             raise ValueError("bias must be a number or a non-empty list of numbers")
-        if steps is not None and not sweep:
-            raise ValueError(
-                f"steps needs a bias sweep: pass bias as a list of numbers, not {bias!r}"
-            )
 
         # The parameters a kind does take are resolved here rather than at export, so
         # that None in the spec means "this kind has no such parameter" and two
         # declarations that differ only in spelling out a default compare equal.
         if kind == "ohmic" and shift is None:
             shift = 0
-        contact = ContactSpec(name, kind, bias, barrier, shift, 1 if steps is None else steps)
+        contact = ContactSpec(name, kind, bias, barrier, shift)
         declared = self._contacts.get(name)
         if declared is not None and declared != contact:
             raise ValueError(

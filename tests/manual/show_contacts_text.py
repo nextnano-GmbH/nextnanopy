@@ -4,9 +4,9 @@ Run it by hand, from anywhere:
 
     python tests/manual/show_contacts_text.py
 
-It prints each contact kind on its own, then several contacts in one block, the
-empty-registry case, and the message behind every rejection `add_contact` can
-raise. Nothing is asserted: the output is there to be read against nextnano++'s
+It prints each contact kind on its own, with a single bias and with several, then
+several contacts in one block, the empty-registry case, and the message behind
+every rejection `add_contact` can raise. Nothing is asserted: the output is there to be read against nextnano++'s
 `contacts{}` reference.
 
 Contacts need no geometry, so the device is built on an empty in-memory library;
@@ -51,11 +51,11 @@ def show_each_kind():
     calls = (
         ("schottky, single bias", dict(name="gate", kind="schottky", bias=0.0, barrier=0.75)),
         (
-            "schottky, swept",
-            dict(name="gate", kind="schottky", bias=[0.0, 0.5], barrier=0.75, steps=6),
+            "schottky, several biases",
+            dict(name="gate", kind="schottky", bias=[0.0, 0.25, 0.5], barrier=0.75),
         ),
         ("fermi", dict(name="lead", kind="fermi", bias=0.1)),
-        ("fermi, swept", dict(name="lead", kind="fermi", bias=[0.0, 0.2], steps=4)),
+        ("fermi, several biases", dict(name="lead", kind="fermi", bias=[0.0, 0.1, 0.2])),
         ("ohmic", dict(name="source", kind="ohmic", bias=0.0)),
         ("ohmic, with a shift", dict(name="source", kind="ohmic", bias=0.0, shift=0.05)),
     )
@@ -72,7 +72,7 @@ def show_each_kind():
 def show_several():
     rule("several contacts in one block, in declaration order")
     dev = device()
-    dev.add_contact("drain", kind="ohmic", bias=[0.0, 0.5], shift=0.05, steps=10)
+    dev.add_contact("drain", kind="ohmic", bias=[0.0, 0.25, 0.5], shift=0.05)
     dev.add_contact("source", kind="ohmic", bias=0.0)
     dev.add_contact("gate", kind="schottky", bias=-1.0, barrier=0.75)
     dev.add_contact("back_gate", kind="fermi", bias=0.0)
@@ -95,7 +95,6 @@ def show_rejections():
         ("schottky without a barrier", dict(name="g", kind="schottky", bias=0.0)),
         ("barrier on a fermi contact", dict(name="g", kind="fermi", bias=0.0, barrier=0.75)),
         ("shift on a schottky contact", dict(name="g", bias=0.0, barrier=0.75, shift=0.05)),
-        ("steps without a bias sweep", dict(name="g", bias=0.0, barrier=0.75, steps=3)),
         ("empty bias", dict(name="g", bias=[], barrier=0.75)),
         ("a conflicting redeclaration", dict(name="gate", bias=0.0, barrier=0.8)),
     )
