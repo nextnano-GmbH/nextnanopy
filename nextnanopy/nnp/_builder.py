@@ -35,6 +35,15 @@ def impurities_text(device) -> str:
     return _ia.impurities_block(*[_impurity_text(impurity) for impurity in impurities])
 
 
+def grid_text(device) -> str:
+    """Return the `grid{}` block, or an empty string if no grid line was added."""
+    grid = device.grid
+    blocks = [_grid_axis_text(grid[axis]) for axis in ("x", "y", "z") if axis in grid]
+    if not blocks:
+        return ""
+    return _ia.grid_block(*blocks)
+
+
 def structure_text(device) -> str:
     """Return the `structure{}` block, or an empty string if no region was added."""
     regions = list(device.regions)
@@ -45,7 +54,12 @@ def structure_text(device) -> str:
 
 def text(device) -> str:
     """Return the device's blocks, in input-file order, separated by blank lines."""
-    sections = (impurities_text(device), contacts_text(device), structure_text(device))
+    sections = (
+        grid_text(device),
+        impurities_text(device),
+        contacts_text(device),
+        structure_text(device),
+    )
     return "\n\n".join(section for section in sections if section)
 
 
@@ -65,6 +79,11 @@ def _impurity_text(impurity):
     if impurity.kind == "acceptor":
         return _ia.impurities_acceptor(impurity.name, impurity.energy, impurity.degeneracy)
     raise ValueError(f"{impurity.kind!r} is not a nextnano++ impurity kind")
+
+
+def _grid_axis_text(grid_axis):
+    lines = sorted(grid_axis.lines.items())
+    return _ia.grid_axis(*lines, axis=grid_axis.axis)
 
 
 def _region_text(region):

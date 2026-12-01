@@ -549,11 +549,119 @@ class TestValidate(unittest.TestCase):
         self.assertIn("contact{ name = gate }", self.device.structure_text())
 
 
+class TestGridText(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_one_axis(self):
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        self.assertEqual(
+            self.device.grid_text(),
+            IA.grid_block(IA.grid_x((0, 2.5), (50, 2.5))),
+        )
+
+    def test_lines_come_out_sorted_by_position(self):
+        self.device.add_grid_lines("x", [50, 0], spacing=2.5)
+        self.device.add_grid_lines("x", [25], spacing=0.5)
+        self.assertEqual(
+            self.device.grid_text(),
+            IA.grid_block(IA.grid_x((0, 2.5), (25, 0.5), (50, 2.5))),
+        )
+
+    def test_axes_come_out_in_x_y_z_order(self):
+        self.device.add_grid_lines("z", [0, 20], spacing=1.0)
+        self.device.add_grid_lines("y", [0, 30], spacing=2.0)
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        self.assertEqual(
+            self.device.grid_text(),
+            IA.grid_block(
+                IA.grid_x((0, 2.5), (50, 2.5)),
+                IA.grid_y((0, 2.0), (30, 2.0)),
+                IA.grid_z((0, 1.0), (20, 1.0)),
+            ),
+        )
+
+    def test_one_block_holds_every_axis(self):
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        self.device.add_grid_lines("z", [0, 20], spacing=1.0)
+        text = self.device.grid_text()
+        self.assertEqual(text.count("grid{"), 3)  # the block itself, then xgrid and zgrid
+        self.assertTrue(text.startswith("grid{"))
+
+    def test_no_grid_lines_render_as_nothing(self):
+        self.assertEqual(self.device.grid_text(), "")
+
+
+class TestGridDeclaration(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_an_axis_appears_only_once_it_has_lines(self):
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        self.assertEqual(list(self.device.grid), ["x"])
+        self.assertEqual(self.device.grid["x"].lines, {0: 2.5, 50: 2.5})
+
+    def test_identical_redeclaration_is_a_no_op(self):
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        self.device.add_grid_lines("x", [50, 100], spacing=2.5)
+        self.assertEqual(self.device.grid["x"].lines, {0: 2.5, 50: 2.5, 100: 2.5})
+
+    def test_a_conflicting_spacing_raises(self):
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines("x", [50], spacing=0.5)
+
+    def test_a_conflict_leaves_the_axis_as_it_was(self):
+        self.device.add_grid_lines("x", [0], spacing=2.5)
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines("x", [10, 0], spacing=0.5)
+        self.assertEqual(self.device.grid["x"].lines, {0: 2.5})
+
+    def test_a_rejected_first_call_declares_no_axis(self):
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines("x", [0, "edge"], spacing=2.5)
+        self.assertEqual(self.device.grid, {})
+
+    def test_a_conflict_on_one_axis_leaves_the_others_alone(self):
+        self.device.add_grid_lines("x", [0], spacing=2.5)
+        self.device.add_grid_lines("z", [0], spacing=1.0)
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines("x", [0], spacing=0.5)
+        self.assertEqual(self.device.grid["z"].lines, {0: 1.0})
+
+    def test_an_unknown_axis_raises(self):
+        for axis in ("w", "X", "xy"):
+            with self.subTest(axis=axis), self.assertRaises(ValueError):
+                self.device.add_grid_lines(axis, [0, 50], spacing=2.5)
+
+    def test_no_positions_raises(self):
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines("x", [], spacing=2.5)
+
+    def test_a_position_that_is_not_a_number_raises(self):
+        with self.assertRaises(ValueError):
+            self.device.add_grid_lines("x", [0, "edge"], spacing=2.5)
+
+    def test_a_non_positive_spacing_raises(self):
+        for spacing in (0, -2.5, None):
+            with self.subTest(spacing=spacing), self.assertRaises(ValueError):
+                self.device.add_grid_lines("x", [0, 50], spacing=spacing)
+
+    def test_grid_property_is_a_copy(self):
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
+        grid = self.device.grid
+        grid["z"] = None
+        grid["x"].lines[25] = 0.5
+        self.assertEqual(list(self.device.grid), ["x"])
+        self.assertEqual(self.device.grid["x"].lines, {0: 2.5, 50: 2.5})
+
+
 class TestText(unittest.TestCase):
     def setUp(self):
         self.device = DeviceBuilder(make_library())
 
     def test_the_sections_follow_input_file_order(self):
+        self.device.add_grid_lines("x", [0, 50], spacing=2.5)
         self.device.add_contact("gate", barrier=0.75)
         self.device.add_impurity("Si", energy=0.05, degeneracy=2)
         self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
@@ -561,6 +669,7 @@ class TestText(unittest.TestCase):
             self.device.text(),
             "\n\n".join(
                 (
+                    self.device.grid_text(),
                     self.device.impurities_text(),
                     self.device.contacts_text(),
                     self.device.structure_text(),

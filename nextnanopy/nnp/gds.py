@@ -27,6 +27,7 @@ import numpy as np
 from nextnanopy.gds import get_polygons, load_library
 from nextnanopy.nnp import _builder
 
+_AXES = ("x", "y", "z")
 _CONTACT_KINDS = ("schottky", "fermi", "ohmic")
 # TODO: nextnano++ also has impurities{ charge{} }, a fixed charge with a sign
 # instead of an ionization energy. Left out until it is clear whether a device
@@ -74,6 +75,14 @@ class RegionSpec:
     contact: str | None = None
     doping: tuple | str | None = None
     name: str | None = None
+
+
+@dataclass
+class GridAxis:
+    """The grid lines on one axis, as a position-to-spacing mapping."""
+
+    axis: str
+    lines: dict = field(default_factory=dict)
 
 
 def _as_ccw(points) -> np.ndarray:
@@ -153,6 +162,9 @@ class DeviceBuilder:
         like `contacts`.
     regions : list of RegionSpec
         The regions, in the order they were added. A copy, like `contacts`.
+    grid : dict of str to GridAxis
+        The grid lines, keyed by axis, for the axes that have any. A copy, like
+        `contacts`.
 
     Notes
     -----
@@ -192,6 +204,7 @@ class DeviceBuilder:
         self._contacts: dict[str, ContactSpec] = {}
         self._impurities: dict[str, ImpuritySpec] = {}
         self._regions: list[RegionSpec] = []
+        self._grid: dict[str, GridAxis] = {}
 
     @property
     def library(self) -> gdstk.Library:
@@ -212,6 +225,10 @@ class DeviceBuilder:
     @property
     def regions(self) -> list[RegionSpec]:
         return list(self._regions)
+
+    @property
+    def grid(self) -> dict[str, GridAxis]:
+        return {axis: GridAxis(axis, dict(spec.lines)) for axis, spec in self._grid.items()}
 
     def add_contact(self, name, kind="schottky", *, bias=0.0, barrier=None, shift=None):
         """Declare a contact, to be referred to by name elsewhere in the device.
@@ -401,6 +418,65 @@ class DeviceBuilder:
                 RegionSpec([polygon], extent, axes, material, contact, doping, part)
             )
 
+    def add_grid_lines(self, axis, positions, *, spacing):
+        """Put grid lines at given positions on one axis, all with the same spacing.
+
+        Parameters
+        ----------
+        axis : str
+            One of ``"x"``, ``"y"`` or ``"z"``.
+        positions : iterable of float
+            Where the lines go, in the library's unit. Order does not matter; the
+            lines are emitted sorted by position.
+        spacing : float
+            The grid spacing at those positions, in the library's unit. Must be
+            positive.
+
+        Raises
+        ------
+        ValueError
+            - `axis` is not one of the three axes.
+            - `positions` is empty, or holds something that is not a number.
+            - `spacing` is not positive.
+            - A position is already declared on this axis with another spacing.
+
+        Notes
+        -----
+        nextnano++ interpolates the spacing between consecutive lines, so two
+        lines per axis are the minimum that says anything, and the lines of one
+        axis need not line up with another's.
+
+        Declaring a position twice with the same spacing is a no-op, so calls
+        whose position lists overlap are safe as long as they agree. Changing a
+        position's spacing is not: it raises, rather than letting the later call
+        win silently.
+        """
+        if axis not in _AXES:
+            raise ValueError(f"axis must be one of {_AXES}, not {axis!r}")
+        if spacing is None or float(spacing) <= 0:
+            raise ValueError(f"spacing must be positive, not {spacing!r}")
+        positions = list(positions)
+        if not positions:
+            raise ValueError("positions must hold at least one position")
+        for position in positions:
+            try:
+                float(position)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"positions must be numbers, not {position!r}") from error
+
+        # Built into a copy and committed at the end, so a conflict half way through
+        # the list leaves the axis as it was rather than half updated.
+        lines = dict(self._grid[axis].lines) if axis in self._grid else {}
+        for position in positions:
+            declared = lines.get(position)
+            if declared is not None and declared != spacing:
+                raise ValueError(
+                    f"the {axis} grid already has a line at {position} with spacing "
+                    f"{declared}, which conflicts with {spacing}"
+                )
+            lines[position] = spacing
+        self._grid[axis] = GridAxis(axis, lines)
+
     def validate(self) -> list[str]:
         """Return a finding per name a region refers to that this builder does not declare.
 
@@ -464,16 +540,29 @@ class DeviceBuilder:
         """
         return _builder.structure_text(self)
 
+    def grid_text(self) -> str:
+        """Return the declared grid lines as nextnano++ input text.
+
+        Notes
+        -----
+        A fragment to splice into an input file: the grid block and nothing else.
+        It is an empty string when no grid line was added, rather than an empty
+        block.
+
+        The axis blocks come out in x, y, z order whatever order they were
+        declared in, and each axis's lines sorted by position.
+        """
+        return _builder.grid_text(self)
+
     def text(self) -> str:
         """Return the whole device as nextnano++ input text.
 
         Notes
         -----
-        A fragment to splice into an input file, never a complete one: the
+        A fragment to splice into an input file, never a complete one: the grid,
         impurities, contacts and structure blocks in that order, separated by
         blank lines, with any absent section left out. There is no `global{}`
-        block, no grid and no solver settings, so the result does not run on its
-        own.
+        block and no solver settings, so the result does not run on its own.
         """
         return _builder.text(self)
 
