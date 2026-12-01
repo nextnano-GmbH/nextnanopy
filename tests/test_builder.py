@@ -518,6 +518,13 @@ class TestRegionValidation(unittest.TestCase):
 class TestValidate(unittest.TestCase):
     def setUp(self):
         self.device = DeviceBuilder(make_library())
+        self.cover_everything()
+
+    def cover_everything(self):
+        """Put the whole fixture layout, and EXTENT, inside the grid."""
+        self.device.add_grid_lines("x", [0, 110], spacing=5)
+        self.device.add_grid_lines("y", [0, 30], spacing=5)
+        self.device.add_grid_lines("z", EXTENT, spacing=5)
 
     def test_a_declared_contact_and_impurity_leave_no_findings(self):
         self.device.add_contact("gate", barrier=0.75)
@@ -538,6 +545,72 @@ class TestValidate(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertIn("'Si'", findings[0])
         self.assertIn("region 0", findings[0])
+
+    def test_a_region_inside_the_grid_is_no_finding(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.assertEqual(self.device.validate(), [])
+
+    def test_a_region_reaching_past_the_grid_is_a_finding_per_axis(self):
+        device = DeviceBuilder(make_library())
+        device.add_grid_lines("x", [0, 5], spacing=1)
+        device.add_grid_lines("y", [0, 30], spacing=5)
+        device.add_grid_lines("z", [0, 5], spacing=1)
+        device.add_region(EXTENT, "GaAs", layers=[(1, 0)], name="pad")
+        findings = device.validate()
+        self.assertEqual(len(findings), 2)
+        self.assertIn("x = [0.0, 10.0]", findings[0])
+        self.assertIn("x grid [0, 5]", findings[0])
+        self.assertIn("z = [0.0, 20.0]", findings[1])
+        self.assertTrue(all("'pad'" in finding for finding in findings))
+
+    def test_a_region_starting_before_the_grid_is_a_finding(self):
+        device = DeviceBuilder(make_library())
+        device.add_grid_lines("x", [25, 60], spacing=5)
+        device.add_grid_lines("y", [0, 30], spacing=5)
+        device.add_grid_lines("z", EXTENT, spacing=5)
+        device.add_region(EXTENT, "GaAs", layers=[(2, 0)])
+        findings = device.validate()
+        self.assertEqual(len(findings), 1)
+        self.assertIn("x = [20.0, 50.0]", findings[0])
+
+    def test_an_axis_with_no_grid_line_covers_nothing(self):
+        device = DeviceBuilder(make_library())
+        device.add_region(EXTENT, "GaAs", layers=[(1, 0)], name="pad")
+        findings = device.validate()
+        self.assertEqual(len(findings), 3)
+        for axis, finding in zip("xyz", findings, strict=True):
+            self.assertIn(f"no {axis} grid line covers", finding)
+
+    def test_the_outermost_line_counts_as_covered(self):
+        device = DeviceBuilder(make_library())
+        device.add_grid_lines("x", [0, 10], spacing=1)
+        device.add_grid_lines("y", [0, 10], spacing=1)
+        device.add_grid_lines("z", EXTENT, spacing=1)
+        device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.assertEqual(device.validate(), [])
+
+    def test_a_vertex_a_hair_outside_the_grid_is_within_tolerance(self):
+        device = DeviceBuilder(one_polygon_library([(0, 0), (10 + 1e-9, 0), (10, 10), (0, 10)]))
+        device.add_grid_lines("x", [0, 10], spacing=1)
+        device.add_grid_lines("y", [0, 10], spacing=1)
+        device.add_grid_lines("z", EXTENT, spacing=1)
+        device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.assertEqual(device.validate(), [])
+
+    def test_coverage_follows_the_axis_permutation(self):
+        device = DeviceBuilder(make_library())
+        device.add_grid_lines("x", EXTENT, spacing=5)
+        device.add_grid_lines("y", [0, 10], spacing=5)
+        device.add_grid_lines("z", [0, 10], spacing=5)
+        device.add_region(EXTENT, "GaAs", layers=[(1, 0)], axes=("y", "z", "x"))
+        self.assertEqual(device.validate(), [])
+
+    def test_each_region_is_checked_on_its_own(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], name="inside")
+        self.device.add_region((0, 500), "AlAs", layers=[(1, 0)], name="too_deep")
+        findings = self.device.validate()
+        self.assertEqual(len(findings), 1)
+        self.assertIn("'too_deep'", findings[0])
 
     def test_removing_doping_refers_to_no_impurity(self):
         self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], doping="remove")

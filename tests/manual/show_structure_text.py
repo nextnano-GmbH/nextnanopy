@@ -134,6 +134,9 @@ def show_empty():
 def show_text():
     rule("text(): the whole device, in input-file order")
     dev = device()
+    dev.add_grid_lines("x", [0, 10], spacing=0.5)
+    dev.add_grid_lines("y", [0, 10], spacing=0.5)
+    dev.add_grid_lines("z", [0, 20], spacing=1.0)
     dev.add_contact("gate", barrier=0.75)
     dev.add_impurity("Si", energy=0.05, degeneracy=2)
     dev.add_region((0, 20), "GaAs", layers=[(1, 0)], contact="gate", doping=("Si", 1e18))
@@ -144,11 +147,15 @@ def show_text():
 def show_validate():
     rule("validate(): findings, not exceptions")
     dev = device()
+    dev.add_grid_lines("x", [0, 110], spacing=5)
+    dev.add_grid_lines("y", [0, 30], spacing=5)
+    dev.add_grid_lines("z", [0, 20], spacing=5)
     dev.add_region((0, 20), "GaAs", layers=[(1, 0)], contact="gate", name="pad")
     dev.add_region((0, 20), "AlAs", layers=[(2, 5)], doping=("Si", 1e18))
     for finding in dev.validate():
         print(f"-- {finding}")
     print("\nThe export runs regardless, since the base input file may declare both.")
+    print("See show_grid_text.py for the other kind of finding: a region outside the grid.")
 
 
 def show_rejections():

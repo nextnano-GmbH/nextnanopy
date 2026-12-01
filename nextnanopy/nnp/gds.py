@@ -28,6 +28,10 @@ from nextnanopy.gds import get_polygons, load_library
 from nextnanopy.nnp import _builder
 
 _AXES = ("x", "y", "z")
+# Slack when comparing a region's span against the grid's, in the builder's unit.
+# Converting a layout's coordinates perturbs them in the last bits of the mantissa,
+# so a vertex meant to sit exactly on the outermost grid line can land just past it.
+_GRID_TOLERANCE = 1e-6
 _CONTACT_KINDS = ("schottky", "fermi", "ohmic")
 # TODO: nextnano++ also has impurities{ charge{} }, a fixed charge with a sign
 # instead of an ionization energy. Left out until it is clear whether a device
@@ -95,6 +99,16 @@ def _as_ccw(points) -> np.ndarray:
     if twice_signed_area < 0:
         vertices = vertices[::-1]
     return vertices
+
+
+def _span(region, axis) -> tuple:
+    """Return how far `region` reaches along `axis`, as (low, high)."""
+    column = region.axes.index(axis)
+    if column == 2:
+        return (float(region.extent[0]), float(region.extent[1]))
+    lows = [float(polygon[:, column].min()) for polygon in region.polygons]
+    highs = [float(polygon[:, column].max()) for polygon in region.polygons]
+    return (min(lows), max(highs))
 
 
 def _checked_extent(extent) -> tuple:
@@ -478,19 +492,29 @@ class DeviceBuilder:
         self._grid[axis] = GridAxis(axis, lines)
 
     def validate(self) -> list[str]:
-        """Return a finding per name a region refers to that this builder does not declare.
+        """Return a finding per name a region refers to, or part of a region, that is not covered.
 
         Returns
         -------
         list of str
-            One line per unresolved contact or impurity name, each naming the
-            region it came from. Empty when every name resolves.
+            One line per unresolved contact or impurity name and one per axis on
+            which a region reaches outside the grid, each naming the region it
+            came from. Empty when every name resolves and every region fits.
 
         Notes
         -----
-        Findings are returned, never raised, and export works regardless: a name
+        Findings are returned, never raised, and export works regardless. A name
         the builder does not declare is perfectly legitimate when the input file
-        the emitted text is spliced into declares it.
+        the emitted text is spliced into declares it, and nextnano++ ignores the
+        part of a region that lies outside the simulation domain rather than
+        refusing it -- the region is simply not simulated there, which is worth
+        reporting but is the caller's decision to make.
+
+        The simulation domain on an axis is the span between that axis's first
+        and last grid line, so an axis with no grid line covers nothing. The
+        comparison allows a tolerance of 1e-6 in the builder's unit, since a
+        vertex meant to sit exactly on the outermost line can land a fraction
+        past it once the layout's coordinates have been converted.
         """
         findings = []
         for index, region in enumerate(self._regions):
@@ -504,6 +528,26 @@ class DeviceBuilder:
                 findings.append(
                     f"{where} is doped with impurity {region.doping[0]!r}, "
                     "which this builder does not declare"
+                )
+            findings.extend(self._uncovered(region, where))
+        return findings
+
+    def _uncovered(self, region, where) -> list[str]:
+        """Return a finding per axis on which `region` reaches outside the grid."""
+        findings = []
+        for axis in _AXES:
+            low, high = _span(region, axis)
+            lines = self._grid[axis].lines if axis in self._grid else {}
+            if not lines:
+                findings.append(
+                    f"{where} spans {axis} = [{low}, {high}], which no {axis} grid line covers"
+                )
+                continue
+            first, last = min(lines), max(lines)
+            if low < first - _GRID_TOLERANCE or high > last + _GRID_TOLERANCE:
+                findings.append(
+                    f"{where} spans {axis} = [{low}, {high}], which reaches outside the "
+                    f"{axis} grid [{first}, {last}]"
                 )
         return findings
 

@@ -6,9 +6,10 @@ Run it by hand, from anywhere:
 
 It prints one axis on its own, several axes together, lines declared out of
 order and refined by a second call, the empty case, `grid{}` in its place in
-`text()`, and the message behind every rejection `add_grid_lines` can raise.
-Nothing is asserted: the output is there to be read against nextnano++'s
-`grid{}` reference.
+`text()`, what `validate()` says about a region that reaches outside the grid,
+and the message behind every rejection `add_grid_lines` can raise. Nothing is
+asserted: the output is there to be read against nextnano++'s `grid{}`
+reference.
 
 Grid lines need no geometry, so most of this runs on an empty in-memory library.
 
@@ -65,20 +66,41 @@ def show_empty():
     print(f"grid_text() is {device().grid_text()!r}, not an empty block.")
 
 
-def show_in_text():
-    rule("grid{} comes first in text()")
+def one_polygon_library():
     top = gdstk.Cell("top")
     top.add(gdstk.Polygon(SQUARE_10, layer=1, datatype=0))
     library = gdstk.Library(unit=1e-9)
     library.add(top)
+    return library
 
-    dev = DeviceBuilder(library)
+
+def show_in_text():
+    rule("grid{} comes first in text()")
+    dev = DeviceBuilder(one_polygon_library())
     dev.add_grid_lines("x", [0, 10], spacing=0.5)
     dev.add_grid_lines("z", [0, 20], spacing=1.0)
     dev.add_contact("gate", barrier=0.75)
     dev.add_impurity("Si", energy=0.05, degeneracy=2)
     dev.add_region((0, 20), "GaAs", layers=[(1, 0)], contact="gate", doping=("Si", 1e18))
     print(dev.text())
+
+
+def show_coverage():
+    rule("validate(): a region outside the grid")
+    dev = DeviceBuilder(one_polygon_library())
+    dev.add_grid_lines("x", [0, 5], spacing=0.5)
+    dev.add_grid_lines("y", [0, 10], spacing=0.5)
+    dev.add_region((0, 20), "GaAs", layers=[(1, 0)], name="pad")
+    print("The grid spans x = [0, 5] and y = [0, 10]; nothing is declared on z.")
+    print("The region spans x = [0, 10], y = [0, 10] and z = [0, 20]:\n")
+    for finding in dev.validate():
+        print(f"-- {finding}")
+    print("\nnextnano++ ignores whatever lies outside the domain, so this is a finding")
+    print("rather than an error: the region is simply not simulated out there.")
+
+    dev.add_grid_lines("x", [10], spacing=0.5)
+    dev.add_grid_lines("z", [0, 20], spacing=1.0)
+    print(f"\nwith x extended to 10 and a z grid added: validate() -> {dev.validate()}")
 
 
 def show_rejections():
@@ -113,6 +135,7 @@ def main():
     show_refinement()
     show_empty()
     show_in_text()
+    show_coverage()
     show_rejections()
 
 
