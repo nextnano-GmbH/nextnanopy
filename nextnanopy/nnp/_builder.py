@@ -35,6 +35,20 @@ def impurities_text(device) -> str:
     return _ia.impurities_block(*[_impurity_text(impurity) for impurity in impurities])
 
 
+def structure_text(device) -> str:
+    """Return the `structure{}` block, or an empty string if no region was added."""
+    regions = list(device.regions)
+    if not regions:
+        return ""
+    return _ia.structure_block(*[_region_text(region) for region in regions])
+
+
+def text(device) -> str:
+    """Return the device's blocks, in input-file order, separated by blank lines."""
+    sections = (impurities_text(device), contacts_text(device), structure_text(device))
+    return "\n\n".join(section for section in sections if section)
+
+
 def _contact_text(contact):
     if contact.kind == "schottky":
         return _ia.contacts_schottky(contact.name, contact.bias, contact.barrier)
@@ -51,3 +65,39 @@ def _impurity_text(impurity):
     if impurity.kind == "acceptor":
         return _ia.impurities_acceptor(impurity.name, impurity.energy, impurity.degeneracy)
     raise ValueError(f"{impurity.kind!r} is not a nextnano++ impurity kind")
+
+
+def _region_text(region):
+    blocks = [
+        _ia.region_polygonal_prism(
+            axes=region.axes,
+            vertexes=[(float(first), float(second)) for first, second in polygon],
+            height=region.extent,
+        )
+        for polygon in region.polygons
+    ]
+    blocks.append(_material_text(region.material))
+    if region.contact is not None:
+        blocks.append(_ia.region_contact(region.contact))
+    if region.doping is not None:
+        blocks.append(_doping_text(region.doping))
+
+    block = _ia.region_block(*blocks)
+    if region.name is None:
+        return block
+    # nextnano++ region{} has no name keyword, so the builder's own label goes above it.
+    return _ia.lines(f"{_ia.rc['comment']}{region.name}", block)
+
+
+def _material_text(material):
+    if isinstance(material, str):
+        return _ia.region_binary(material)
+    name, alloy_x = material
+    return _ia.region_ternary_constant(name, alloy_x)
+
+
+def _doping_text(doping):
+    if doping == "remove":
+        return _ia.region_doping_remove()
+    name, conc = doping
+    return _ia.region_doping_constant(name, conc)

@@ -2,6 +2,7 @@ import unittest
 from pathlib import Path
 
 import gdstk
+import numpy as np
 
 from nextnanopy.nnp.assistants import InputAssistant
 from nextnanopy.nnp.gds import ContactSpec, DeviceBuilder, ImpuritySpec
@@ -19,6 +20,25 @@ TILE_SQUARE = [(0, 0), (5, 0), (5, 5), (0, 5)]  # layer (3, 0), in cell 'tile'
 TILE_ORIGIN = (100, 0)
 
 GDS_FILE = Path("tests") / "gds" / "example0.gds"
+
+EXTENT = (0, 20)
+
+
+def prism(points, extent=EXTENT, axes=("x", "y", "z")):
+    """Return the polygonal_prism block the builder is expected to emit for `points`."""
+    return IA.region_polygonal_prism(
+        axes=axes,
+        vertexes=[(float(first), float(second)) for first, second in points],
+        height=extent,
+    )
+
+
+def one_polygon_library(points, layer=1, datatype=0):
+    top = gdstk.Cell("top")
+    top.add(gdstk.Polygon(points, layer=layer, datatype=datatype))
+    library = gdstk.Library(unit=1e-9)
+    library.add(top)
+    return library
 
 
 def make_library():
@@ -280,3 +300,282 @@ class TestImpurityDeclaration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRegionText(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_one_region_holds_every_matched_polygon(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(2, 0)])
+        self.assertEqual(
+            self.device.structure_text(),
+            IA.structure_block(
+                IA.region_block(
+                    prism(SQUARE_20A),
+                    prism(SQUARE_20B),
+                    IA.region_binary("GaAs"),
+                )
+            ),
+        )
+
+    def test_a_ternary_material_is_a_pair(self):
+        self.device.add_region(EXTENT, ("AlGaAs", 0.3), layers=[(1, 0)])
+        self.assertEqual(
+            self.device.structure_text(),
+            IA.structure_block(
+                IA.region_block(prism(SQUARE_10), IA.region_ternary_constant("AlGaAs", 0.3))
+            ),
+        )
+
+    def test_a_contact_and_a_doping_follow_the_material(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], contact="gate", doping=("Si", 1e18))
+        self.assertEqual(
+            self.device.structure_text(),
+            IA.structure_block(
+                IA.region_block(
+                    prism(SQUARE_10),
+                    IA.region_binary("GaAs"),
+                    IA.region_contact("gate"),
+                    IA.region_doping_constant("Si", 1e18),
+                )
+            ),
+        )
+
+    def test_doping_can_be_removed(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], doping="remove")
+        self.assertEqual(
+            self.device.structure_text(),
+            IA.structure_block(
+                IA.region_block(
+                    prism(SQUARE_10), IA.region_binary("GaAs"), IA.region_doping_remove()
+                )
+            ),
+        )
+
+    def test_a_name_is_emitted_as_a_comment_above_the_block(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], name="channel")
+        self.assertEqual(
+            self.device.structure_text(),
+            IA.structure_block(
+                IA.lines(
+                    "# channel",
+                    IA.region_block(prism(SQUARE_10), IA.region_binary("GaAs")),
+                )
+            ),
+        )
+
+    def test_merge_false_gives_each_polygon_its_own_region(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(2, 0)], merge=False, name="pad")
+        self.assertEqual([region.name for region in self.device.regions], ["pad_0", "pad_1"])
+        self.assertEqual(
+            self.device.structure_text(),
+            IA.structure_block(
+                IA.lines(
+                    "# pad_0",
+                    IA.region_block(prism(SQUARE_20A), IA.region_binary("GaAs")),
+                ),
+                IA.lines(
+                    "# pad_1",
+                    IA.region_block(prism(SQUARE_20B), IA.region_binary("GaAs")),
+                ),
+            ),
+        )
+
+    def test_merge_false_without_a_name_leaves_the_regions_unnamed(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(2, 0)], merge=False)
+        self.assertEqual([region.name for region in self.device.regions], [None, None])
+        self.assertNotIn("#", self.device.structure_text())
+
+    def test_axes_permute_the_extent_and_the_vertices(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], axes=("y", "z", "x"))
+        self.assertEqual(
+            self.device.structure_text(),
+            IA.structure_block(
+                IA.region_block(prism(SQUARE_10, axes=("y", "z", "x")), IA.region_binary("GaAs"))
+            ),
+        )
+
+    def test_regions_follow_the_order_they_were_added_in(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], name="first")
+        self.device.add_region(EXTENT, "AlAs", layers=[(2, 5)], name="second")
+        self.assertEqual([region.name for region in self.device.regions], ["first", "second"])
+        text = self.device.structure_text()
+        self.assertLess(text.index("# first"), text.index("# second"))
+
+    def test_no_regions_render_as_nothing(self):
+        self.assertEqual(self.device.structure_text(), "")
+
+    def test_one_block_holds_them_all(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.device.add_region(EXTENT, "AlAs", layers=[(2, 5)])
+        text = self.device.structure_text()
+        self.assertEqual(text.count("structure{"), 1)
+        self.assertTrue(text.startswith("structure{"))
+
+
+class TestRegionGeometry(unittest.TestCase):
+    def test_a_clockwise_polygon_is_wound_counterclockwise(self):
+        texts = []
+        for points in (SQUARE_10, SQUARE_10[::-1]):
+            device = DeviceBuilder(one_polygon_library(points))
+            device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+            texts.append(device.structure_text())
+        self.assertEqual(texts[0], texts[1])
+        self.assertEqual(
+            texts[0],
+            IA.structure_block(IA.region_block(prism(SQUARE_10), IA.region_binary("GaAs"))),
+        )
+
+    def test_a_repeated_closing_vertex_is_dropped(self):
+        device = DeviceBuilder(one_polygon_library([*SQUARE_10, SQUARE_10[0]]))
+        device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.assertEqual(len(device.regions[0].polygons[0]), len(SQUARE_10))
+        self.assertEqual(
+            device.structure_text(),
+            IA.structure_block(IA.region_block(prism(SQUARE_10), IA.region_binary("GaAs"))),
+        )
+
+    def test_vertices_are_stored_as_float_arrays(self):
+        device = DeviceBuilder(make_library())
+        device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        polygon = device.regions[0].polygons[0]
+        self.assertEqual(polygon.dtype, np.dtype(float))
+        self.assertEqual(polygon.shape, (4, 2))
+
+    def test_a_cell_can_be_read_in_its_own_coordinates(self):
+        device = DeviceBuilder(make_library())
+        device.add_region(EXTENT, "GaAs", cells="tile", depth=0)
+        self.assertTrue(
+            np.array_equal(device.regions[0].polygons[0], np.asarray(TILE_SQUARE, dtype=float))
+        )
+
+    def test_a_reference_is_resolved_into_the_top_cell(self):
+        device = DeviceBuilder(make_library())
+        device.add_region(EXTENT, "GaAs", layers=[(3, 0)])
+        placed = np.asarray(TILE_SQUARE, dtype=float) + np.asarray(TILE_ORIGIN, dtype=float)
+        self.assertTrue(np.array_equal(device.regions[0].polygons[0], placed))
+
+    def test_depth_zero_stops_at_the_top_cell(self):
+        device = DeviceBuilder(make_library())
+        with self.assertRaises(ValueError):
+            device.add_region(EXTENT, "GaAs", layers=[(3, 0)], depth=0)
+
+    def test_an_unknown_cell_raises_at_the_call(self):
+        device = DeviceBuilder(make_library())
+        with self.assertRaises(KeyError):
+            device.add_region(EXTENT, "GaAs", cells="nope")
+
+
+class TestRegionValidation(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_a_filter_that_matches_nothing_lists_what_is_available(self):
+        with self.assertRaises(ValueError) as caught:
+            self.device.add_region(EXTENT, "GaAs", layers=[(9, 0)])
+        message = str(caught.exception)
+        self.assertIn("layers=[(9, 0)]", message)
+        self.assertIn("[(1, 0), (2, 0), (2, 5), (3, 0)]", message)
+        self.assertEqual(self.device.regions, [])
+
+    def test_a_reversed_extent_is_sorted(self):
+        self.device.add_region((20, 0), "GaAs", layers=[(1, 0)])
+        self.assertEqual(self.device.regions[0].extent, (0, 20))
+
+    def test_a_zero_length_extent_raises(self):
+        with self.assertRaises(ValueError):
+            self.device.add_region((20, 20), "GaAs", layers=[(1, 0)])
+
+    def test_an_extent_that_is_not_two_numbers_raises(self):
+        for extent in ((0, 10, 20), (0,), ("a", "b")):
+            with self.subTest(extent=extent), self.assertRaises(ValueError):
+                self.device.add_region(extent, "GaAs", layers=[(1, 0)])
+
+    def test_axes_must_be_a_permutation(self):
+        for axes in (("x", "y"), ("x", "y", "w"), ("x", "x", "y")):
+            with self.subTest(axes=axes), self.assertRaises(ValueError):
+                self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], axes=axes)
+
+    def test_material_must_be_a_name_or_a_pair(self):
+        for material in (0.3, ("AlGaAs", 0.3, 0.2), None):
+            with self.subTest(material=material), self.assertRaises(TypeError):
+                self.device.add_region(EXTENT, material, layers=[(1, 0)])
+
+    def test_doping_must_be_a_pair_or_remove(self):
+        for doping in ("Si", 1e18, ("Si", 1e18, 2)):
+            with self.subTest(doping=doping), self.assertRaises(TypeError):
+                self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], doping=doping)
+
+    def test_regions_property_is_a_copy(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        regions = self.device.regions
+        regions.append(None)
+        regions.pop(0)
+        self.assertEqual(len(self.device.regions), 1)
+
+
+class TestValidate(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_a_declared_contact_and_impurity_leave_no_findings(self):
+        self.device.add_contact("gate", barrier=0.75)
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], contact="gate", doping=("Si", 1e18))
+        self.assertEqual(self.device.validate(), [])
+
+    def test_an_undeclared_contact_is_a_finding(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], contact="gate", name="pad")
+        findings = self.device.validate()
+        self.assertEqual(len(findings), 1)
+        self.assertIn("'gate'", findings[0])
+        self.assertIn("'pad'", findings[0])
+
+    def test_an_undeclared_impurity_is_a_finding(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], doping=("Si", 1e18))
+        findings = self.device.validate()
+        self.assertEqual(len(findings), 1)
+        self.assertIn("'Si'", findings[0])
+        self.assertIn("region 0", findings[0])
+
+    def test_removing_doping_refers_to_no_impurity(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], doping="remove")
+        self.assertEqual(self.device.validate(), [])
+
+    def test_findings_do_not_stop_the_export(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)], contact="gate")
+        self.assertNotEqual(self.device.validate(), [])
+        self.assertIn("contact{ name = gate }", self.device.structure_text())
+
+
+class TestText(unittest.TestCase):
+    def setUp(self):
+        self.device = DeviceBuilder(make_library())
+
+    def test_the_sections_follow_input_file_order(self):
+        self.device.add_contact("gate", barrier=0.75)
+        self.device.add_impurity("Si", energy=0.05, degeneracy=2)
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.assertEqual(
+            self.device.text(),
+            "\n\n".join(
+                (
+                    self.device.impurities_text(),
+                    self.device.contacts_text(),
+                    self.device.structure_text(),
+                )
+            ),
+        )
+
+    def test_an_absent_section_is_left_out(self):
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.assertEqual(self.device.text(), self.device.structure_text())
+
+    def test_an_empty_device_is_an_empty_string(self):
+        self.assertEqual(self.device.text(), "")
+
+    def test_no_global_block_is_emitted(self):
+        self.device.add_contact("gate", barrier=0.75)
+        self.device.add_region(EXTENT, "GaAs", layers=[(1, 0)])
+        self.assertNotIn("global{", self.device.text())

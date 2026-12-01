@@ -19,11 +19,12 @@ a complete one: there is no `global{}` block and no solver settings.
 extra; `import nextnanopy` does not.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import gdstk
+import numpy as np
 
-from nextnanopy.gds import load_library
+from nextnanopy.gds import get_polygons, load_library
 from nextnanopy.nnp import _builder
 
 _CONTACT_KINDS = ("schottky", "fermi", "ohmic")
@@ -62,6 +63,68 @@ class ImpuritySpec:
     degeneracy: float
 
 
+@dataclass
+class RegionSpec:
+    """One region declaration: its geometry, already extracted, and what fills it."""
+
+    polygons: list = field(default_factory=list)
+    extent: tuple = (0.0, 0.0)
+    axes: tuple = ("x", "y", "z")
+    material: str | tuple = ""
+    contact: str | None = None
+    doping: tuple | str | None = None
+    name: str | None = None
+
+
+def _as_ccw(points) -> np.ndarray:
+    """Return `points` as an (N, 2) float array wound counterclockwise, closing vertex dropped."""
+    vertices = np.asarray(points, dtype=float)
+    if len(vertices) > 1 and np.array_equal(vertices[0], vertices[-1]):
+        vertices = vertices[:-1]
+    x, y = vertices[:, 0], vertices[:, 1]
+    twice_signed_area = np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y)
+    if twice_signed_area < 0:
+        vertices = vertices[::-1]
+    return vertices
+
+
+def _checked_extent(extent) -> tuple:
+    try:
+        lo, hi = sorted(extent, key=float)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"extent must be two numbers, not {extent!r}") from error
+    if float(lo) == float(hi):
+        raise ValueError(f"extent must have a non-zero length, not {extent!r}")
+    return (lo, hi)
+
+
+def _checked_axes(axes) -> tuple:
+    axes = tuple(axes)
+    if sorted(axes) != ["x", "y", "z"]:
+        raise ValueError(f"axes must be a permutation of ('x', 'y', 'z'), not {axes!r}")
+    return axes
+
+
+def _checked_material(material):
+    if isinstance(material, str):
+        return material
+    if isinstance(material, (tuple, list)) and len(material) == 2:
+        return tuple(material)
+    raise TypeError(f"material must be a name or an (alloy, fraction) pair, not {material!r}")
+
+
+def _checked_doping(doping):
+    if doping is None:
+        return None
+    if isinstance(doping, str):
+        if doping != "remove":
+            raise TypeError(f'the only doping string is "remove", not {doping!r}')
+        return doping
+    if isinstance(doping, (tuple, list)) and len(doping) == 2:
+        return tuple(doping)
+    raise TypeError(f'doping must be an (impurity, concentration) pair or "remove", not {doping!r}')
+
+
 class DeviceBuilder:
     """Accumulate a nextnano++ device defined by a GDSII layout.
 
@@ -88,6 +151,8 @@ class DeviceBuilder:
     impurities : dict of str to ImpuritySpec
         The declared impurities, keyed by name, in declaration order. A copy,
         like `contacts`.
+    regions : list of RegionSpec
+        The regions, in the order they were added. A copy, like `contacts`.
 
     Notes
     -----
@@ -99,6 +164,18 @@ class DeviceBuilder:
 
     `unit` is ignored when a `gdstk.Library` is passed -- that library's own unit
     wins. The builder converts no coordinate anywhere.
+
+    Geometry is never passed in: a region selects polygons from the bound library
+    by filter, and a filter that matches nothing raises rather than yielding an
+    empty region.
+
+    Regions are emitted in the order they were added, which matters: nextnano++
+    lets a later region overwrite an earlier one where they overlap, while doping
+    accumulates instead.
+
+    Vertex orientation is normalized to counterclockwise unconditionally, so a
+    layout drawn clockwise and the same one drawn counterclockwise produce
+    identical text.
 
     Examples
     --------
@@ -114,6 +191,7 @@ class DeviceBuilder:
             self._library = load_library(library, unit=unit)
         self._contacts: dict[str, ContactSpec] = {}
         self._impurities: dict[str, ImpuritySpec] = {}
+        self._regions: list[RegionSpec] = []
 
     @property
     def library(self) -> gdstk.Library:
@@ -130,6 +208,10 @@ class DeviceBuilder:
     @property
     def impurities(self) -> dict[str, ImpuritySpec]:
         return dict(self._impurities)
+
+    @property
+    def regions(self) -> list[RegionSpec]:
+        return list(self._regions)
 
     def add_contact(self, name, kind="schottky", *, bias=0.0, barrier=None, shift=None):
         """Declare a contact, to be referred to by name elsewhere in the device.
@@ -224,6 +306,131 @@ class DeviceBuilder:
 
         self._declare(self._impurities, ImpuritySpec(name, kind, energy, degeneracy), "impurity")
 
+    def add_region(
+        self,
+        extent,
+        material,
+        *,
+        layers=None,
+        cells=None,
+        depth=None,
+        merge=True,
+        contact=None,
+        doping=None,
+        name=None,
+        axes=("x", "y", "z"),
+    ):
+        """Add a region: polygons from the bound library, extruded along the third axis.
+
+        Parameters
+        ----------
+        extent : tuple of float
+            Where the prism starts and ends along `axes[2]`, in the library's
+            unit. Sorted, so the two orders are equivalent.
+        material : str or tuple
+            A binary's name, such as ``"GaAs"``, or an ``(alloy, fraction)`` pair,
+            such as ``("AlGaAs", 0.3)``, for a ternary of constant composition.
+        layers : iterable of (int, int), default=None
+            The (layer, datatype) specs to keep. Omitted, every polygon the cell
+            filter yields is kept.
+        cells : str or iterable of str, default=None
+            The cell to take polygons from, or several. Omitted, every top-level
+            cell is used.
+        depth : int, default=None
+            How many levels of cell references to resolve. Omitted, the whole
+            hierarchy is resolved; 0 stops at the selected cells' own polygons.
+        merge : bool, default=True
+            True puts every matched polygon in one region, which is what a
+            multi-polygon electrode wants. False gives each polygon a region of
+            its own, all with the same material, contact and doping.
+        contact : str, default=None
+            The name of a contact this region is attached to.
+        doping : tuple or str, default=None
+            An ``(impurity, concentration)`` pair, or ``"remove"`` to strip the
+            doping an earlier region left here.
+        name : str, default=None
+            A label for the region. nextnano++ has no name keyword for a
+            `region{}`, so it is emitted as a comment above the block.
+        axes : tuple of str, default=("x", "y", "z")
+            Which axes the polygon vertices and the extent map onto: the first two
+            carry the vertices, the third the extent.
+
+        Raises
+        ------
+        ValueError
+            - The filter matches no polygon.
+            - `extent` is not two numbers, or has zero length.
+            - `axes` is not a permutation of ``("x", "y", "z")``.
+        TypeError
+            - `material` is neither a name nor a pair.
+            - `doping` is neither a pair nor ``"remove"``.
+        KeyError
+            - `cells` names a cell the library does not hold. Raised by gdstk.
+
+        Notes
+        -----
+        The polygons are resolved here, not at export: what is stored is a plain
+        float array per polygon, so nothing in the region refers back to the
+        library afterwards and editing the library later changes nothing.
+
+        With `merge=False` and a `name`, the regions are named `f"{name}_{i}"` in
+        extraction order. Without a `name` they stay unnamed.
+        """
+        extent = _checked_extent(extent)
+        axes = _checked_axes(axes)
+        material = _checked_material(material)
+        doping = _checked_doping(doping)
+
+        polygons = get_polygons(self._library, cells=cells, layers=layers, depth=depth)
+        if not polygons:
+            available = sorted(tuple(spec) for spec in self._library.layers_and_datatypes())
+            raise ValueError(
+                f"no polygons matched layers={layers!r} in cells={cells!r}; "
+                f"the library has {available}"
+            )
+        vertices = [_as_ccw(polygon.points) for polygon in polygons]
+
+        if merge:
+            self._regions.append(
+                RegionSpec(vertices, extent, axes, material, contact, doping, name)
+            )
+            return
+        for index, polygon in enumerate(vertices):
+            part = None if name is None else f"{name}_{index}"
+            self._regions.append(
+                RegionSpec([polygon], extent, axes, material, contact, doping, part)
+            )
+
+    def validate(self) -> list[str]:
+        """Return a finding per name a region refers to that this builder does not declare.
+
+        Returns
+        -------
+        list of str
+            One line per unresolved contact or impurity name, each naming the
+            region it came from. Empty when every name resolves.
+
+        Notes
+        -----
+        Findings are returned, never raised, and export works regardless: a name
+        the builder does not declare is perfectly legitimate when the input file
+        the emitted text is spliced into declares it.
+        """
+        findings = []
+        for index, region in enumerate(self._regions):
+            where = f"region {region.name!r}" if region.name is not None else f"region {index}"
+            if region.contact is not None and region.contact not in self._contacts:
+                findings.append(
+                    f"{where} is attached to contact {region.contact!r}, "
+                    "which this builder does not declare"
+                )
+            if isinstance(region.doping, tuple) and region.doping[0] not in self._impurities:
+                findings.append(
+                    f"{where} is doped with impurity {region.doping[0]!r}, "
+                    "which this builder does not declare"
+                )
+        return findings
+
     def contacts_text(self) -> str:
         """Return the declared contacts as nextnano++ input text.
 
@@ -245,6 +452,30 @@ class DeviceBuilder:
         empty block.
         """
         return _builder.impurities_text(self)
+
+    def structure_text(self) -> str:
+        """Return the added regions as nextnano++ input text.
+
+        Notes
+        -----
+        A fragment to splice into an input file: the structure block and nothing
+        else. It is an empty string when no region was added, rather than an empty
+        block.
+        """
+        return _builder.structure_text(self)
+
+    def text(self) -> str:
+        """Return the whole device as nextnano++ input text.
+
+        Notes
+        -----
+        A fragment to splice into an input file, never a complete one: the
+        impurities, contacts and structure blocks in that order, separated by
+        blank lines, with any absent section left out. There is no `global{}`
+        block, no grid and no solver settings, so the result does not run on its
+        own.
+        """
+        return _builder.text(self)
 
     def _declare(self, registry, spec, what):
         """Put `spec` in `registry` under its name, rejecting a conflicting redeclaration."""
